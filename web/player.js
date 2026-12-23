@@ -17,9 +17,9 @@ const Player = {
 };
 
 const END_MODES = [
-  { id: 'next', label: '⏭ 次を自動再生' },
+  { id: 'next', label: '⏭ 連続' },
   { id: 'stop', label: '⏹ 停止' },
-  { id: 'loop', label: '🔁 1本ループ' },
+  { id: 'loop', label: '🔁 ループ' },
 ];
 
 function flashStage(msg) {
@@ -51,7 +51,8 @@ function syncQueueUI() {
   const nextBtn = $('btnNext');
   const q = Player.queue;
   if (q && q.items && q.items.length > 1 && q.index >= 0) {
-    pill.style.display = 'inline-flex';
+    // Only show topbar queue pill when left playlist panel is collapsed (avoid duplication)
+    pill.style.display = Player.leftOpen ? 'none' : 'inline-flex';
     pill.innerHTML = `${esc(q.label || 'リスト')} <b>${q.index + 1} / ${q.items.length}</b>`;
     prevBtn.disabled = q.index <= 0;
     nextBtn.disabled = q.index >= q.items.length - 1;
@@ -513,10 +514,10 @@ function initPlayer() {
   });
 
   video.addEventListener('play', () => {
-    $('btnPlay').textContent = '⏸ 一時停止';
+    $('btnPlay').textContent = '⏸';
   });
   video.addEventListener('pause', () => {
-    $('btnPlay').textContent = '▶ 再生';
+    $('btnPlay').textContent = '▶';
     if (Player.item) {
       Player.item.pos = video.currentTime || 0;
       saveItem(Player.item);
@@ -570,8 +571,8 @@ function initPlayer() {
     $('playerLeft').classList.toggle('collapsed', !Player.leftOpen);
     $('playerLeftResize').style.display = Player.leftOpen ? '' : 'none';
     $('pToggleLeft').classList.toggle('on', Player.leftOpen);
+    syncQueueUI();
   };
-  $('pBack').onclick = () => switchView(AppState.prevView || 'shelf');
   $('pPinBtn').onclick = () => {
     if (!Player.item) return;
     const on = togglePin(Player.item);
@@ -592,6 +593,16 @@ function initPlayer() {
 
   // Playback controls
   $('btnPlay').onclick = togglePlay;
+  $('btnStop').onclick = () => {
+    if (!Player.item) return;
+    video.pause();
+    try { video.currentTime = 0; } catch (_) {}
+    Player.item.pos = 0;
+    saveItem(Player.item);
+    updateTimelineUI();
+    syncLiveClip(0);
+    flashStage('⏹ 停止');
+  };
   $('btnPrev').onclick = () => playQueueOffset(-1);
   $('btnNext').onclick = () => playQueueOffset(1);
   $('btnBack5').onclick = () => {

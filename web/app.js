@@ -810,9 +810,6 @@ async function bootApp() {
   });
   $('btnOpenFiles').onclick = openFileDialog;
   $('btnSettings').onclick = () => window.openSettingsModal && window.openSettingsModal();
-  $('homeAddFolder').onclick = addShelfFolderDialog;
-  $('homeOpenFile').onclick = openFileDialog;
-  $('shelfAddFolder').onclick = addShelfFolderDialog;
   $('stageOpenBtn').onclick = openFileDialog;
 
   // Modal close

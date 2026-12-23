@@ -109,12 +109,12 @@ input,textarea,select{user-select:text}
 .sel{height:30px;padding:0 8px;font-size:12.5px;background:var(--surface2)}
 .ta{padding:9px 10px;font-size:12.5px;line-height:1.65;resize:vertical;width:100%}
 
-/* Topbar inside Home / Shelf / Fav */
+/* Topbar inside Home / Shelf */
 .vbar{
-  height:46px;flex-shrink:0;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line);
-  display:flex;align-items:center;gap:10px;
+  height:44px;flex-shrink:0;padding:0 14px;background:var(--surface);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:8px;flex-wrap:nowrap;overflow:hidden;
 }
-.vbar-title{font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.vbar-title{font-size:14px;font-weight:700;display:flex;align-items:center;gap:7px;white-space:nowrap}
 .vbar-sp{flex:1}
 
 /* ============ HOME VIEW ============ */
@@ -154,8 +154,8 @@ input,textarea,select{user-select:text}
   display:flex;flex-direction:column;overflow:hidden;
 }
 .tree-hdr{
-  padding:10px 12px;border-bottom:1px solid var(--line);
-  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  height:44px;padding:0 12px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:6px;flex-shrink:0;
 }
 .tree-hdr-title{font-size:11.5px;font-weight:700;color:var(--fg-dim);letter-spacing:.03em}
 .tree-body{flex:1;overflow:auto;padding:8px}
@@ -276,7 +276,7 @@ input,textarea,select{user-select:text}
 }
 .right-pane.collapsed{display:none}
 .rp-hdr{
-  height:42px;padding:0 12px;border-bottom:1px solid var(--line);
+  height:44px;padding:0 12px;border-bottom:1px solid var(--line);
   display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
 }
 .rp-title{font-size:12.5px;font-weight:700;color:var(--fg-dim)}
@@ -389,7 +389,7 @@ input,textarea,select{user-select:text}
 }
 .left-pl.collapsed{display:none}
 .pl-hdr{
-  height:42px;padding:0 12px;border-bottom:1px solid var(--line);
+  height:44px;padding:0 12px;border-bottom:1px solid var(--line);
   display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
 }
 .pl-hdr-title{font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -453,9 +453,9 @@ input,textarea,select{user-select:text}
 .vol-wrap{display:flex;align-items:center;gap:4px}
 .vol-wrap input[type="range"]{width:72px;accent-color:var(--accent)}
 
-/* Player Right Panel (2 Tabs: 区間メモ / 作品全体) */
+/* Player Right Panel (2 Tabs: タイムスタンプ / 作品全体) */
 .rp-tabs{
-  display:flex;height:42px;border-bottom:1px solid var(--line);padding:0 8px;gap:4px;
+  display:flex;height:44px;border-bottom:1px solid var(--line);padding:0 8px;gap:4px;
   align-items:center;flex-shrink:0;
 }
 .rp-tab{
@@ -598,9 +598,6 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
     <section class="view active" id="v-home">
       <div class="vbar">
         <div class="vbar-title">ホーム</div>
-        <div class="vbar-sp"></div>
-        <button class="btn" id="homeAddFolder">フォルダを追加</button>
-        <button class="btn pri" id="homeOpenFile">ファイルを開く</button>
       </div>
       <div class="home-scroll" id="homeBody"></div>
     </section>
@@ -609,9 +606,26 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
     <section class="view" id="v-shelf">
       <div class="vbar">
         <div class="vbar-title">動画棚 <span class="sec-cnt" id="shelfCount"></span></div>
+        <input class="inp" id="shelfSearch" placeholder="ファイル名・感想で検索..." style="width:190px;height:28px">
+        <div class="chips" id="shelfChips">
+          <button class="chip on" data-f="all">すべて</button>
+          <button class="chip" data-f="unwatched">未視聴</button>
+          <button class="chip" data-f="watching">視聴中</button>
+          <button class="chip" data-f="done">視聴済み</button>
+          <button class="chip" data-f="audio">音声のみ</button>
+        </div>
         <div class="vbar-sp"></div>
-        <button class="btn" id="shelfRescan" title="フォルダを再スキャン">↻ 更新</button>
-        <button class="btn pri" id="shelfAddFolder">＋ フォルダを追加</button>
+        <select class="sel" id="shelfSort" style="height:28px">
+          <option value="name">名前順</option>
+          <option value="recent">最近観た順</option>
+          <option value="mtime">更新が新しい順</option>
+        </select>
+        <div class="size-ctl" title="サムネイルサイズ (Ctrl+ホイールでも変更可)">
+          <span>小</span>
+          <input type="range" id="shelfSize" min="150" max="340" value="224">
+          <span>大</span>
+        </div>
+        <button class="btn sm" id="shelfRescan" title="フォルダを再スキャン">↻</button>
       </div>
       <div class="tri">
         <aside class="left-tree" id="shelfTree">
@@ -621,27 +635,6 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
           <div class="tree-body" id="shelfTreeBody"></div>
         </aside>
         <div class="center-pane">
-          <div class="filter-bar">
-            <input class="inp" id="shelfSearch" placeholder="ファイル名・感想で検索..." style="width:210px">
-            <div class="chips" id="shelfChips">
-              <button class="chip on" data-f="all">すべて</button>
-              <button class="chip" data-f="unwatched">未視聴</button>
-              <button class="chip" data-f="watching">視聴中</button>
-              <button class="chip" data-f="done">視聴済み</button>
-              <button class="chip" data-f="audio">音声のみ</button>
-            </div>
-            <div class="vbar-sp"></div>
-            <select class="sel" id="shelfSort">
-              <option value="name">名前順</option>
-              <option value="recent">最近観た順</option>
-              <option value="mtime">更新が新しい順</option>
-            </select>
-            <div class="size-ctl" title="サムネイルサイズ (Ctrl+ホイールでも変更可)">
-              <span>小</span>
-              <input type="range" id="shelfSize" min="150" max="340" value="224">
-              <span>大</span>
-            </div>
-          </div>
           <div class="grid-wrap" id="shelfGridWrap">
             <div class="media-grid" id="shelfGrid"></div>
           </div>
@@ -674,7 +667,6 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
         <div class="player-main">
           <div class="p-top">
             <button class="btn sm on" id="pToggleLeft" title="再生リストパネルの開閉">☰ リスト</button>
-            <button class="btn ghost sm" id="pBack" title="一覧へ戻る">← 戻る</button>
             <div class="p-title" id="pTitle">未選択</div>
             <div class="p-queue-pill" id="pQueuePill" style="display:none" title="現在の連続再生リスト"></div>
             <button class="btn sm" id="pPinBtn" title="ホームにピン留め">📌 ピン留め</button>
@@ -714,18 +706,19 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
             </div>
 
             <div class="ctl-row">
-              <button class="btn pri sm" id="btnPlay" title="再生 / 一時停止 (Space)">▶ 再生</button>
-              <button class="btn sm" id="btnPrev" title="前のファイル (Alt+←)">⏮</button>
-              <button class="btn sm" id="btnNext" title="次のファイル (Alt+→)">⏭</button>
+              <button class="btn pri sm icon" id="btnPlay" title="再生 / 一時停止 (Space)">▶</button>
+              <button class="btn sm icon" id="btnStop" title="停止して先頭へ戻す">⏹</button>
+              <button class="btn sm icon" id="btnPrev" title="前のファイル (Alt+←)">⏮</button>
+              <button class="btn sm icon" id="btnNext" title="次のファイル (Alt+→)">⏭</button>
               <button class="btn sm" id="btnBack5" title="5秒戻す (←)">-5s</button>
               <button class="btn sm" id="btnFwd5" title="5秒進む (→)">+5s</button>
               <div class="ctl-time"><b id="tCur">00:00</b> / <span id="tDur">00:00</span></div>
 
-              <button class="btn sm" id="btnQuickMemo" title="今の時刻でメモを書く (N)">📝 今をメモ</button>
+              <button class="btn sm" id="btnQuickMemo" title="今の時刻でメモを書く (N)">📝 メモ</button>
 
               <div class="ctl-sp"></div>
 
-              <button class="btn sm" id="btnEndMode" title="再生終了時の動作を切り替え">⏭ 次を自動再生</button>
+              <button class="btn sm" id="btnEndMode" title="再生終了時の動作を切り替え">⏭ 連続</button>
               <select class="sel" id="selRate" style="height:26px;font-size:11.5px" title="再生速度">
                 <option value="0.5">0.5x</option>
                 <option value="0.75">0.75x</option>
