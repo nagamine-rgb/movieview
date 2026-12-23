@@ -62,11 +62,11 @@ function syncQueueUI() {
   }
 }
 
-function syncFavBtn() {
-  const btn = $('pFavBtn');
+function syncPinBtn() {
+  const btn = $('pPinBtn');
   if (!btn || !Player.item) return;
-  const on = !!Player.item.fav;
-  btn.textContent = on ? '★ お気に入り済' : '☆ お気に入り';
+  const on = !!Player.item.pinned;
+  btn.textContent = on ? '📌 ピン留め済' : '📌 ピン留め';
   btn.classList.toggle('on', on);
 }
 
@@ -82,7 +82,7 @@ function renderPlayerReviewTab() {
   ta.value = it.review || '';
   tagsEl.innerHTML = '';
   if (!Store.folders.length) {
-    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint)">お気に入り画面でスマートフォルダを作成するとここで分類できます。</div>`;
+    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint)">動画棚の左ツリーでスマートフォルダを作成するとここで分類できます。</div>`;
     return;
   }
   for (const { folder, depth } of flattenFolders()) {
@@ -93,7 +93,6 @@ function renderPlayerReviewTab() {
     lbl.innerHTML = `<input type="checkbox" ${checked ? 'checked' : ''}><span>📁 ${esc(folder.name)}</span>`;
     lbl.querySelector('input').onchange = (e) => {
       setItemFolder(it, folder.id, e.target.checked);
-      syncFavBtn();
     };
     tagsEl.appendChild(lbl);
   }
@@ -125,7 +124,7 @@ async function playItemWithQueue(item, queue, seekTo = null) {
   $('pTitle').title = it.path || it.name;
   $('pRevealBtn').style.display = IS_TAURI && it.path ? '' : 'none';
   syncQueueUI();
-  syncFavBtn();
+  syncPinBtn();
   renderPlayerReviewTab();
 
   // Audio vs Video stage
@@ -568,11 +567,11 @@ function initPlayer() {
 
   // Topbar buttons
   $('pBack').onclick = () => switchView(AppState.prevView || 'shelf');
-  $('pFavBtn').onclick = () => {
+  $('pPinBtn').onclick = () => {
     if (!Player.item) return;
-    const on = toggleFavorite(Player.item);
-    syncFavBtn();
-    toast(on ? '★ お気に入りに追加しました' : 'お気に入りを解除しました');
+    const on = togglePin(Player.item);
+    syncPinBtn();
+    toast(on ? '📌 ホームにピン留めしました' : 'ピン留めを解除しました');
   };
   $('pRevealBtn').onclick = () => {
     if (Player.item && Player.item.path && IS_TAURI) {

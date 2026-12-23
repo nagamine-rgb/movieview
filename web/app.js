@@ -223,6 +223,13 @@ async function loadStore() {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
         Store.items = parsed.items && typeof parsed.items === 'object' ? parsed.items : {};
+        // Migrate legacy fav -> pinned
+        for (const it of Object.values(Store.items)) {
+          if (it && it.fav && !it.pinned) {
+            it.pinned = true;
+            it.pinnedAt = it.favAt || Date.now();
+          }
+        }
         Store.prefs = { ...DEFAULT_PREFS, ...(parsed.prefs || {}) };
         if (!Array.isArray(Store.prefs.roots)) Store.prefs.roots = [];
         Store.folders = Array.isArray(parsed.folders) ? parsed.folders : [];
@@ -269,8 +276,8 @@ function ensureItem(entry) {
       duration: Number(entry.duration) || 0,
       pos: 0,
       lastPlayed: 0,
-      fav: false,
-      favAt: 0,
+      pinned: false,
+      pinnedAt: 0,
       folders: [],
       review: '',
       clipCount: 0,
@@ -379,15 +386,15 @@ function deleteSmartFolder(id) {
   }
 }
 
-function toggleFavorite(item, forceVal) {
+function togglePin(item, forceVal) {
   const it = ensureItem(item);
-  const next = typeof forceVal === 'boolean' ? forceVal : !it.fav;
-  it.fav = next;
+  const next = typeof forceVal === 'boolean' ? forceVal : !it.pinned;
+  it.pinned = next;
   if (next) {
-    it.favAt = Date.now();
+    it.pinnedAt = Date.now();
   }
   saveItem(it);
-  return it.fav;
+  return it.pinned;
 }
 
 function setItemFolder(item, folderId, checked) {
@@ -395,10 +402,6 @@ function setItemFolder(item, folderId, checked) {
   if (!Array.isArray(it.folders)) it.folders = [];
   if (checked) {
     if (!it.folders.includes(folderId)) it.folders.push(folderId);
-    if (!it.fav) {
-      it.fav = true;
-      it.favAt = Date.now();
-    }
   } else {
     it.folders = it.folders.filter((id) => id !== folderId);
   }
@@ -614,7 +617,7 @@ function setupRightResizer(handleId, paneId) {
     const startW = pane.getBoundingClientRect().width;
     const onMove = (ev) => {
       const next = Math.max(220, Math.min(560, startW + (startX - ev.clientX)));
-      for (const pid of ['shelfDetail', 'favDetail', 'playerRight']) {
+      for (const pid of ['shelfDetail', 'playerRight']) {
         const el = $(pid);
         if (el) el.style.width = `${next}px`;
       }
@@ -638,7 +641,13 @@ const AppState = {
 };
 
 function switchView(name) {
-  if (!['home', 'shelf', 'fav', 'player'].includes(name)) return;
+  if (!['home', 'shelf', 'player'].includes(name)) return;
+  if (AppState.view === 'player' && name !== 'player') {
+    const v = $('videoEl');
+    if (v && !v.paused) {
+      v.pause();
+    }
+  }
   if (AppState.view !== name) {
     if (name === 'player') AppState.prevView = AppState.view;
     AppState.view = name;
@@ -651,12 +660,15 @@ function switchView(name) {
   });
   if (name === 'home' && window.renderHome) window.renderHome();
   if (name === 'shelf' && window.renderShelf) window.renderShelf();
-  if (name === 'fav' && window.renderFav) window.renderFav();
 }
 
 /* ---------- Open Files / Folders ---------- */
+let dialogBusy = false;
+
 async function openFileDialog() {
+  if (dialogBusy) return;
   if (IS_TAURI) {
+    dialogBusy = true;
     try {
       const paths = await tauriInvoke('pick_files');
       if (paths && paths.length) {
@@ -664,6 +676,8 @@ async function openFileDialog() {
       }
     } catch (e) {
       toast('ファイル選択に失敗しました');
+    } finally {
+      dialogBusy = false;
     }
   } else {
     $('browserFileInp').click();
@@ -671,10 +685,12 @@ async function openFileDialog() {
 }
 
 async function addShelfFolderDialog() {
+  if (dialogBusy) return;
   if (!IS_TAURI) {
     toast('フォルダ追加はデスクトップアプリ版で利用できます');
     return;
   }
+  dialogBusy = true;
   try {
     const dir = await tauriInvoke('pick_folder');
     if (!dir) return;
@@ -689,6 +705,8 @@ async function addShelfFolderDialog() {
     else switchView('shelf');
   } catch (e) {
     toast('フォルダの追加に失敗しました');
+  } finally {
+    dialogBusy = false;
   }
 }
 
@@ -844,7 +862,6 @@ async function bootApp() {
 
   // Resizers
   setupRightResizer('shelfDetailResize', 'shelfDetail');
-  setupRightResizer('favDetailResize', 'favDetail');
   setupRightResizer('playerResize', 'playerRight');
 
   if (window.initViews) window.initViews();

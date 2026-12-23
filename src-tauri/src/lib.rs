@@ -3,6 +3,7 @@ use serde::Serialize;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager};
@@ -627,24 +628,46 @@ fn thumbs_clear(app: AppHandle) -> Result<u32, String> {
     Ok(n)
 }
 
+static DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+
+struct DialogGuard;
+impl Drop for DialogGuard {
+    fn drop(&mut self) {
+        DIALOG_OPEN.store(false, Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<String> {
-    app.dialog()
-        .file()
-        .set_title("動画・音声のフォルダを選択")
-        .blocking_pick_folder()
+    if DIALOG_OPEN.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    let _guard = DialogGuard;
+    let mut dlg = app.dialog().file().set_title("動画・音声のフォルダを選択");
+    if let Some(w) = app.get_webview_window("main") {
+        dlg = dlg.set_parent(&w);
+    }
+    dlg.blocking_pick_folder()
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().to_string())
 }
 
 #[tauri::command]
 async fn pick_files(app: AppHandle) -> Vec<String> {
-    app.dialog()
+    if DIALOG_OPEN.swap(true, Ordering::SeqCst) {
+        return Vec::new();
+    }
+    let _guard = DialogGuard;
+    let mut dlg = app
+        .dialog()
         .file()
         .set_title("動画・音声ファイルを開く")
         .add_filter("動画・音声", &["mp4", "m4v", "webm", "mov", "ogv", "mkv", "avi", "mp3", "m4a", "wav", "flac", "ogg", "aac"])
-        .add_filter("すべてのファイル", &["*"])
-        .blocking_pick_files()
+        .add_filter("すべてのファイル", &["*"]);
+    if let Some(w) = app.get_webview_window("main") {
+        dlg = dlg.set_parent(&w);
+    }
+    dlg.blocking_pick_files()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|p| p.into_path().ok())
