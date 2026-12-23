@@ -119,7 +119,7 @@ function renderDetailPane(containerId, item, onRefresh, queueBuilder) {
     <div class="det-acts">
       <button class="btn pri" id="${containerId}_play">▶ 再生する</button>
       <button class="btn ${it.fav ? 'on' : ''}" id="${containerId}_fav">${it.fav ? '★ お気に入り済' : '☆ お気に入り'}</button>
-      ${isTauri && it.path ? `<button class="btn icon" id="${containerId}_rev" title="エクスプローラーで開く">📁</button>` : ''}
+      ${IS_TAURI && it.path ? `<button class="btn icon" id="${containerId}_rev" title="エクスプローラーで開く">📁</button>` : ''}
     </div>
     <div class="det-sec">
       <div class="det-sec-lbl">
@@ -737,7 +737,7 @@ function openSettingsModal() {
   $('setClearThumbs').onclick = async () => {
     ThumbMem.clear();
     ThumbPending.clear();
-    if (isTauri) await tauriInvoke('thumbs_clear').catch(() => {});
+    if (IS_TAURI) await tauriInvoke('thumbs_clear').catch(() => {});
     toast('サムネイルキャッシュをクリアしました');
   };
 

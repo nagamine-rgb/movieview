@@ -12,7 +12,7 @@ const CLIP_COLORS = {
   violet: 'var(--c-violet)',
 };
 
-const isTauri = !!(window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core));
+const IS_TAURI = !!(window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core));
 function tauriInvoke(cmd, args = {}) {
   if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
     return window.__TAURI__.core.invoke(cmd, args);
@@ -115,7 +115,7 @@ const BrowserBlobs = new Map();
 function mediaUrl(path) {
   if (!path) return '';
   if (BrowserBlobs.has(path)) return BrowserBlobs.get(path);
-  if (isTauri) {
+  if (IS_TAURI) {
     const norm = String(path).replace(/\\/g, '/').replace(/^\/+/, '');
     const enc = norm.split('/').map((seg) => encodeURIComponent(seg)).join('/');
     return `http://media.localhost/${enc}`;
@@ -190,7 +190,7 @@ function queuePatch(ops) {
 async function flushPatch() {
   if (!patchQueue.length) return;
   const ops = patchQueue.splice(0, patchQueue.length);
-  if (isTauri) {
+  if (IS_TAURI) {
     try {
       await tauriInvoke('store_patch', { ops });
     } catch (e) {
@@ -209,7 +209,7 @@ async function flushPatch() {
 
 async function loadStore() {
   let raw = null;
-  if (isTauri) {
+  if (IS_TAURI) {
     try {
       raw = await tauriInvoke('store_load');
     } catch (e) {
@@ -292,7 +292,7 @@ function ensureItem(entry) {
 async function loadClips(key) {
   const fk = hashKey('c', key);
   let raw = null;
-  if (isTauri) {
+  if (IS_TAURI) {
     try { raw = await tauriInvoke('note_get', { key: fk }); } catch (_) {}
   } else {
     raw = localStorage.getItem(LS_CLIP_PREFIX + fk);
@@ -310,7 +310,7 @@ async function saveClips(key, clips) {
   const fk = hashKey('c', key);
   const sorted = [...clips].sort((a, b) => (a.start || 0) - (b.start || 0));
   const json = sorted.length ? JSON.stringify(sorted) : '';
-  if (isTauri) {
+  if (IS_TAURI) {
     try { await tauriInvoke('note_put', { key: fk, json }); } catch (e) { console.error(e); }
   } else {
     if (json) localStorage.setItem(LS_CLIP_PREFIX + fk, json);
@@ -412,7 +412,7 @@ const Library = {
 };
 
 async function scanAllRoots() {
-  if (!isTauri) return;
+  if (!IS_TAURI) return;
   Library.scanning = true;
   const all = [];
   for (const root of Store.prefs.roots) {
@@ -474,7 +474,7 @@ function pumpThumbQueue() {
 async function extractThumbJob({ item, imgEl, wrapEl }) {
   const tk = hashKey('t', item.key);
   // 1. Check disk cache
-  if (isTauri) {
+  if (IS_TAURI) {
     try {
       const b64 = await tauriInvoke('thumb_get', { key: tk });
       if (b64) {
@@ -488,7 +488,7 @@ async function extractThumbJob({ item, imgEl, wrapEl }) {
 
   // 2. Audio: extract embedded APIC / covr or folder cover.jpg
   if (item.kind === 'audio') {
-    if (isTauri && item.path) {
+    if (IS_TAURI && item.path) {
       try {
         const dataUrl = await tauriInvoke('extract_cover', { path: item.path });
         if (dataUrl) {
@@ -516,7 +516,7 @@ async function extractThumbJob({ item, imgEl, wrapEl }) {
     if (dataUrl) {
       ThumbMem.set(item.key, dataUrl);
       applyThumbToDom(item.key, dataUrl, imgEl, wrapEl);
-      if (isTauri && dataUrl.startsWith('data:image/jpeg;base64,')) {
+      if (IS_TAURI && dataUrl.startsWith('data:image/jpeg;base64,')) {
         const b64 = dataUrl.slice('data:image/jpeg;base64,'.length);
         tauriInvoke('thumb_put', { key: tk, b64 }).catch(() => {});
       }
@@ -656,7 +656,7 @@ function switchView(name) {
 
 /* ---------- Open Files / Folders ---------- */
 async function openFileDialog() {
-  if (isTauri) {
+  if (IS_TAURI) {
     try {
       const paths = await tauriInvoke('pick_files');
       if (paths && paths.length) {
@@ -671,7 +671,7 @@ async function openFileDialog() {
 }
 
 async function addShelfFolderDialog() {
-  if (!isTauri) {
+  if (!IS_TAURI) {
     toast('フォルダ追加はデスクトップアプリ版で利用できます');
     return;
   }
@@ -699,7 +699,7 @@ async function openPathsFromOS(paths) {
     if (!k) continue;
     let size = 0;
     let mtime = 0;
-    if (isTauri) {
+    if (IS_TAURI) {
       try {
         const st = await tauriInvoke('stat_path', { path: p });
         if (!st || !st.exists || st.is_dir) continue;
@@ -720,7 +720,7 @@ async function openPathsFromOS(paths) {
   let queueItems = valid;
   let queueLabel = valid.length > 1 ? '開いたファイル' : baseName(dirOf(valid[0].path)) || 'フォルダ';
   let startIdx = 0;
-  if (valid.length === 1 && isTauri) {
+  if (valid.length === 1 && IS_TAURI) {
     const parent = dirOf(valid[0].path);
     if (parent) {
       try {
@@ -830,7 +830,7 @@ async function bootApp() {
   });
 
   // Tauri native drag-drop & single-instance open-files
-  if (isTauri && window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
+  if (IS_TAURI && window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
     window.__TAURI__.event.listen('open-files', (ev) => {
       const files = ev.payload && ev.payload.files;
       if (Array.isArray(files) && files.length) openPathsFromOS(files);
@@ -851,7 +851,7 @@ async function bootApp() {
   if (window.initPlayer) window.initPlayer();
 
   // Initial scan of configured roots
-  if (isTauri && Store.prefs.roots.length) {
+  if (IS_TAURI && Store.prefs.roots.length) {
     scanAllRoots().then(() => {
       if (AppState.view === 'home' && window.renderHome) window.renderHome();
       if (AppState.view === 'shelf' && window.renderShelf) window.renderShelf();
@@ -861,7 +861,7 @@ async function bootApp() {
   if (window.renderHome) window.renderHome();
 
   // Open CLI files if launched via file association
-  if (isTauri) {
+  if (IS_TAURI) {
     try {
       const initFiles = await tauriInvoke('initial_files');
       if (Array.isArray(initFiles) && initFiles.length) {

@@ -123,7 +123,7 @@ async function playItemWithQueue(item, queue, seekTo = null) {
   $('navPlayer').classList.add('playing-dot');
   $('pTitle').textContent = stripExt(it.name);
   $('pTitle').title = it.path || it.name;
-  $('pRevealBtn').style.display = isTauri && it.path ? '' : 'none';
+  $('pRevealBtn').style.display = IS_TAURI && it.path ? '' : 'none';
   syncQueueUI();
   syncFavBtn();
   renderPlayerReviewTab();
@@ -170,7 +170,7 @@ async function renderAudioArt(it) {
   const art = $('audioArt');
   art.innerHTML = `<span class="audio-art-ph">🎵</span>`;
   let url = ThumbMem.get(it.key);
-  if (url === undefined && isTauri && it.path) {
+  if (url === undefined && IS_TAURI && it.path) {
     try {
       url = (await tauriInvoke('extract_cover', { path: it.path })) || '';
       ThumbMem.set(it.key, url);
@@ -292,6 +292,7 @@ function updateDraftBand() {
   }
   const s = parseTime($('inTime').value);
   const e = parseTime($('outTime').value);
+  if (!Player.draftActive) { el.style.display = 'none'; return; }
   if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s || (!Player.editingClipId && !$('clipText').value.trim() && s === 0 && e === 15)) {
     el.style.display = 'none';
     return;
@@ -327,6 +328,7 @@ function syncLoopBtn() {
 }
 
 function startClipEdit(c) {
+  Player.draftActive = true;
   Player.editingClipId = c.id;
   $('inTime').value = fmtTime(c.start);
   $('outTime').value = fmtTime(c.end);
@@ -340,6 +342,7 @@ function startClipEdit(c) {
 }
 
 function cancelClipEdit() {
+  Player.draftActive = false;
   Player.editingClipId = null;
   $('clipEditBadge').style.display = 'none';
   $('btnCancelEdit').style.display = 'none';
@@ -394,6 +397,7 @@ async function saveComposerClip() {
       at: Date.now(),
     });
     $('clipText').value = '';
+    Player.draftActive = false;
     toast('区間メモを追加しました');
   }
 
@@ -571,7 +575,7 @@ function initPlayer() {
     toast(on ? '★ お気に入りに追加しました' : 'お気に入りを解除しました');
   };
   $('pRevealBtn').onclick = () => {
-    if (Player.item && Player.item.path && isTauri) {
+    if (Player.item && Player.item.path && IS_TAURI) {
       tauriInvoke('reveal_path', { path: Player.item.path }).catch(() => toast('フォルダを開けませんでした'));
     }
   };
@@ -604,12 +608,14 @@ function initPlayer() {
     if (!Number.isFinite(out) || out <= t) {
       $('outTime').value = fmtTime(Math.min(getDuration() || (t + 15), t + 15));
     }
+    Player.draftActive = true;
     updateDraftBand();
     flashStage(`開始点 ${fmtTime(t)}`);
   };
   $('btnMarkOut').onclick = () => {
     const t = Math.ceil(video.currentTime || 0);
     $('outTime').value = fmtTime(t);
+    Player.draftActive = true;
     updateDraftBand();
     $('clipText').focus();
     flashStage(`終了点 ${fmtTime(t)}`);
@@ -709,9 +715,9 @@ function initPlayer() {
   // Composer controls
   $('btnInNow').onclick = () => $('btnMarkIn').click();
   $('btnOutNow').onclick = () => $('btnMarkOut').click();
-  $('inTime').oninput = updateDraftBand;
-  $('outTime').oninput = updateDraftBand;
-  $('clipText').oninput = updateDraftBand;
+  const markDraft = () => { Player.draftActive = true; updateDraftBand(); };
+  $('inTime').oninput = markDraft;
+  $('outTime').oninput = markDraft;
   $('clipText').onkeydown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
