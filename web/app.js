@@ -162,6 +162,7 @@ const DEFAULT_PREFS = {
   endMode: 'next', // 'next' | 'stop' | 'loop'
   skipSec: 5,
   cardSize: 224,
+  leftW: 244,
   rightW: 320,
   rate: 1,
   vol: 1,
@@ -315,7 +316,11 @@ async function loadClips(key) {
 
 async function saveClips(key, clips) {
   const fk = hashKey('c', key);
-  const sorted = [...clips].sort((a, b) => (a.start || 0) - (b.start || 0));
+  const norm = clips.map((c) => {
+    const t = Number.isFinite(c.time) ? c.time : (Number.isFinite(c.start) ? c.start : 0);
+    return { id: c.id, time: t, text: c.text || '', color: c.color || 'cyan', at: c.at || Date.now() };
+  });
+  const sorted = norm.sort((a, b) => a.time - b.time);
   const json = sorted.length ? JSON.stringify(sorted) : '';
   if (IS_TAURI) {
     try { await tauriInvoke('note_put', { key: fk, json }); } catch (e) { console.error(e); }
@@ -328,7 +333,7 @@ async function saveClips(key, clips) {
     it.clipCount = sorted.length;
     if (sorted.length) {
       const latest = [...sorted].sort((a, b) => (b.at || 0) - (a.at || 0))[0];
-      it.lastMemo = { start: latest.start, end: latest.end, text: latest.text, at: latest.at || Date.now() };
+      it.lastMemo = { time: latest.time, text: latest.text, at: latest.at || Date.now() };
     } else {
       it.lastMemo = null;
     }
@@ -605,6 +610,31 @@ function applyTheme(name) {
   document.documentElement.setAttribute('data-theme', valid);
 }
 
+function setupLeftResizer(handleId, paneId) {
+  const handle = $(handleId);
+  const pane = $(paneId);
+  if (!handle || !pane) return;
+  pane.style.width = `${Store.prefs.leftW || 244}px`;
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    handle.classList.add('drag');
+    const startX = e.clientX;
+    const startW = pane.getBoundingClientRect().width;
+    const onMove = (ev) => {
+      const next = Math.max(170, Math.min(420, startW + (ev.clientX - startX)));
+      pane.style.width = `${next}px`;
+    };
+    const onUp = () => {
+      handle.classList.remove('drag');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      savePref('leftW', Math.round(pane.getBoundingClientRect().width));
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+}
+
 function setupRightResizer(handleId, paneId) {
   const handle = $(handleId);
   const pane = $(paneId);
@@ -869,6 +899,7 @@ async function bootApp() {
   }
 
   // Resizers
+  setupLeftResizer('playerLeftResize', 'playerLeft');
   setupRightResizer('shelfDetailResize', 'shelfDetail');
   setupRightResizer('playerResize', 'playerRight');
 

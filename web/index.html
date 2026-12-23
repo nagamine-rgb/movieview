@@ -381,6 +381,35 @@ input,textarea,select{user-select:text}
 }
 .stage-empty.hidden{display:none}
 
+/* Player Left Playlist Panel */
+.left-pl{
+  width:244px;min-width:170px;max-width:420px;flex-shrink:0;
+  background:var(--surface);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.left-pl.collapsed{display:none}
+.pl-hdr{
+  height:42px;padding:0 12px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
+}
+.pl-hdr-title{font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-cnt{font:600 11px/1 var(--mono);color:var(--fg-dim);white-space:nowrap}
+.pl-search{padding:7px 8px;border-bottom:1px solid var(--line);flex-shrink:0}
+.pl-search .inp{width:100%;height:27px;font-size:12px}
+.pl-list{flex:1;overflow:auto;padding:6px}
+.pl-item{
+  display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:7px;
+  cursor:pointer;font-size:12.5px;color:var(--fg-dim);margin-bottom:2px;
+  transition:background .1s,color .1s;
+}
+.pl-item:hover{background:var(--surface2);color:var(--fg)}
+.pl-item.active{background:var(--accent-soft);color:var(--accent);font-weight:700}
+.pl-num{width:22px;text-align:right;font:600 11px/1 var(--mono);color:var(--fg-faint);flex-shrink:0}
+.pl-item.active .pl-num{color:var(--accent)}
+.pl-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-meta{font:600 10.5px/1 var(--mono);color:var(--fg-faint);flex-shrink:0;display:flex;align-items:center;gap:5px}
+.pl-memo-b{color:var(--accent)}
+
 /* Custom Timeline + Controls */
 .p-ctl{
   flex-shrink:0;background:var(--surface);border-top:1px solid var(--line);
@@ -394,17 +423,16 @@ input,textarea,select{user-select:text}
 }
 .tl-buf{position:absolute;left:0;top:0;bottom:0;background:rgba(255,255,255,.12);border-radius:4px;pointer-events:none}
 .tl-prog{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:4px;pointer-events:none}
-.tl-bands{position:absolute;left:0;right:0;top:-5px;bottom:-5px;pointer-events:none}
-.tl-band{
-  position:absolute;top:0;bottom:0;border-radius:4px;opacity:.55;pointer-events:auto;cursor:pointer;
-  min-width:5px;transition:opacity .12s,transform .12s;border:1px solid rgba(255,255,255,.35);
+.tl-pins{position:absolute;left:0;right:0;top:-6px;bottom:-6px;pointer-events:none}
+.tl-pin{
+  position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;border-radius:2px;
+  pointer-events:auto;cursor:pointer;transition:transform .12s,opacity .12s;opacity:.9;
 }
-.tl-band:hover,.tl-band.active{opacity:.92;transform:scaleY(1.15);z-index:2}
-.tl-band.looping{outline:2px solid #fff;opacity:1;z-index:3}
-.tl-draft{
-  position:absolute;top:-6px;bottom:-6px;border-radius:4px;
-  background:rgba(251,191,36,.32);border:1.5px dashed #fbbf24;pointer-events:none;display:none;
+.tl-pin::after{
+  content:"";position:absolute;top:-4px;left:50%;transform:translateX(-50%);
+  width:9px;height:9px;border-radius:50%;background:inherit;border:1.5px solid #0b0e14;
 }
+.tl-pin:hover,.tl-pin.active{transform:scaleY(1.25);opacity:1;z-index:3}
 .tl-thumb{
   position:absolute;top:50%;width:14px;height:14px;border-radius:50%;
   background:#fff;border:2.5px solid var(--accent);transform:translate(-50%,-50%);
@@ -478,7 +506,7 @@ input,textarea,select{user-select:text}
 .cdot.on{border-color:#fff;transform:scale(1.15)}
 
 /* Fullscreen Player */
-body.fs .rail,body.fs .p-top,body.fs #playerResize,body.fs #playerRight{display:none!important}
+body.fs .rail,body.fs .p-top,body.fs #playerLeft,body.fs #playerLeftResize,body.fs #playerResize,body.fs #playerRight{display:none!important}
 body.fs .p-ctl{
   position:fixed;left:0;right:0;bottom:0;z-index:40;
   background:rgba(11,14,20,.88);backdrop-filter:blur(10px);
@@ -631,8 +659,21 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
     <!-- ========== 3. PLAYER VIEW ========== -->
     <section class="view" id="v-player">
       <div class="player-wrap">
+        <aside class="left-pl" id="playerLeft">
+          <div class="pl-hdr">
+            <span class="pl-hdr-title" id="plHeaderTitle">再生リスト</span>
+            <span class="pl-cnt" id="plCount"></span>
+          </div>
+          <div class="pl-search">
+            <input class="inp" id="plFilter" placeholder="リスト内を絞り込み...">
+          </div>
+          <div class="pl-list" id="plList"></div>
+        </aside>
+        <div class="resizer" id="playerLeftResize"></div>
+
         <div class="player-main">
           <div class="p-top">
+            <button class="btn sm on" id="pToggleLeft" title="再生リストパネルの開閉">☰ リスト</button>
             <button class="btn ghost sm" id="pBack" title="一覧へ戻る">← 戻る</button>
             <div class="p-title" id="pTitle">未選択</div>
             <div class="p-queue-pill" id="pQueuePill" style="display:none" title="現在の連続再生リスト"></div>
@@ -666,8 +707,7 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
               <div class="tl-track" id="tlTrack">
                 <div class="tl-buf" id="tlBuf"></div>
                 <div class="tl-prog" id="tlProg"></div>
-                <div class="tl-bands" id="tlBands"></div>
-                <div class="tl-draft" id="tlDraft"></div>
+                <div class="tl-pins" id="tlPins"></div>
                 <div class="tl-thumb" id="tlThumb" style="left:0%"></div>
               </div>
               <div class="tl-tip" id="tlTip"></div>
@@ -681,9 +721,7 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
               <button class="btn sm" id="btnFwd5" title="5秒進む (→)">+5s</button>
               <div class="ctl-time"><b id="tCur">00:00</b> / <span id="tDur">00:00</span></div>
 
-              <button class="btn sm" id="btnMarkIn" title="開始点(I)を今の位置に設定">開始 I</button>
-              <button class="btn sm" id="btnMarkOut" title="終了点(O)を今の位置に設定">終了 O</button>
-              <button class="btn sm" id="btnLoopClip" title="選択中/再生中の区間をループ">🔁 区間ループ</button>
+              <button class="btn sm" id="btnQuickMemo" title="今の時刻でメモを書く (N)">📝 今をメモ</button>
 
               <div class="ctl-sp"></div>
 
@@ -709,7 +747,7 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
         <div class="resizer" id="playerResize"></div>
         <aside class="right-pane" id="playerRight">
           <div class="rp-tabs">
-            <button class="rp-tab active" id="tabClips" data-rtab="clips">区間メモ <span id="clipTabCnt"></span></button>
+            <button class="rp-tab active" id="tabClips" data-rtab="clips">タイムスタンプ <span id="clipTabCnt"></span></button>
             <button class="rp-tab" id="tabReview" data-rtab="review">作品全体</button>
           </div>
 
@@ -717,11 +755,8 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
             <div class="clip-list" id="clipList"></div>
             <div class="clip-composer">
               <div class="comp-row">
-                <input class="time-inp" id="inTime" value="00:00" title="開始時刻">
-                <span style="color:var(--fg-dim)">〜</span>
-                <input class="time-inp" id="outTime" value="00:15" title="終了時刻">
-                <button class="btn sm" id="btnInNow" title="開始を現在時刻に">今</button>
-                <button class="btn sm" id="btnOutNow" title="終了を現在時刻に">終</button>
+                <input class="time-inp" id="memoTime" value="00:00" title="メモの時刻">
+                <button class="btn sm" id="btnTimeNow" title="現在時刻をセット">今</button>
                 <div class="color-dots" id="colorDots">
                   <button class="cdot on" data-c="cyan" style="background:var(--c-cyan)" title="シアン"></button>
                   <button class="cdot" data-c="rose" style="background:var(--c-rose)" title="ローズ"></button>
@@ -730,12 +765,12 @@ body.fs.fs-ctl .p-ctl{opacity:1;pointer-events:auto}
                   <button class="cdot" data-c="violet" style="background:var(--c-violet)" title="バイオレット"></button>
                 </div>
               </div>
-              <textarea class="ta" id="clipText" rows="2" placeholder="この区間のメモ・感想を入力... (Ctrl+Enter で追加)"></textarea>
+              <textarea class="ta" id="clipText" rows="2" placeholder="今の時刻にメモ・感想を残す... (Ctrl+Enter で追加)"></textarea>
               <div class="comp-row">
                 <span id="clipEditBadge" style="font-size:11px;color:var(--c-amber);display:none">編集中</span>
                 <div class="ctl-sp"></div>
                 <button class="btn sm ghost" id="btnCancelEdit" style="display:none">キャンセル</button>
-                <button class="btn pri sm" id="btnSaveClip">＋ 区間メモを追加</button>
+                <button class="btn pri sm" id="btnSaveClip">＋ メモを追加</button>
               </div>
             </div>
           </div>

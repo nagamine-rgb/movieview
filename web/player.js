@@ -3,13 +3,13 @@
 /* ==================== MovieView Player (player.js) ==================== */
 const Player = {
   item: null,
-  clips: [],
+  clips: [], // [{ id, time, text, color, at }]
   queue: { label: '', items: [], index: -1 },
   activeClipId: null,
-  loopClipId: null,
   editingClipId: null,
   selectedColor: 'cyan',
   pendingSeek: null,
+  leftOpen: true,
   rightOpen: true,
   lastSavePosAt: 0,
   fsHideTimer: null,
@@ -60,6 +60,57 @@ function syncQueueUI() {
     prevBtn.disabled = true;
     nextBtn.disabled = true;
   }
+  renderPlaylist();
+}
+
+function renderPlaylist() {
+  const listEl = $('plList');
+  const titleEl = $('plHeaderTitle');
+  const cntEl = $('plCount');
+  if (!listEl) return;
+  const q = Player.queue;
+  const items = (q && Array.isArray(q.items)) ? q.items : [];
+  titleEl.textContent = (q && q.label) || '再生リスト';
+  cntEl.textContent = items.length ? `${Math.max(0, q.index) + 1} / ${items.length}` : '0';
+
+  const filter = ($('plFilter') && $('plFilter').value || '').trim().toLowerCase();
+  listEl.innerHTML = '';
+
+  if (!items.length) {
+    listEl.innerHTML = `<div class="empty-state" style="padding:24px 10px;font-size:12px">再生リストが空です</div>`;
+    return;
+  }
+
+  let activeRow = null;
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i];
+    const it = Store.items[raw.key] || raw;
+    const name = stripExt(it.name || '');
+    if (filter && !name.toLowerCase().includes(filter)) continue;
+
+    const isCur = i === q.index;
+    const row = document.createElement('div');
+    row.className = 'pl-item' + (isCur ? ' active' : '');
+    row.title = it.name;
+    row.innerHTML = `
+      <span class="pl-num">${isCur ? '▶' : (i + 1)}</span>
+      <span class="pl-name">${esc(name)}</span>
+      <span class="pl-meta">
+        ${it.clipCount > 0 ? `<span class="pl-memo-b">📝${it.clipCount}</span>` : ''}
+        ${it.duration > 0 ? `<span>${fmtTime(it.duration)}</span>` : ''}
+      </span>
+    `;
+    row.onclick = () => {
+      if (i === q.index) return;
+      playItemWithQueue(items[i], { label: q.label, items, index: i }, 0);
+    };
+    listEl.appendChild(row);
+    if (isCur) activeRow = row;
+  }
+
+  if (activeRow) {
+    activeRow.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function syncPinBtn() {
@@ -90,7 +141,7 @@ function renderPlayerReviewTab() {
     const lbl = document.createElement('label');
     lbl.className = 'tag-chk';
     lbl.style.paddingLeft = `${8 + depth * 14}px`;
-    lbl.innerHTML = `<input type="checkbox" ${checked ? 'checked' : ''}><span>📁 ${esc(folder.name)}</span>`;
+    lbl.innerHTML = `<input type="checkbox" ${checked ? 'checked' : ''}><span>🏷️ ${esc(folder.name)}</span>`;
     lbl.querySelector('input').onchange = (e) => {
       setItemFolder(it, folder.id, e.target.checked);
     };
@@ -103,7 +154,6 @@ async function playItemWithQueue(item, queue, seekTo = null) {
   if (!item) return;
   const it = ensureItem(item);
   Player.item = it;
-  Player.loopClipId = null;
   Player.activeClipId = null;
   Player.editingClipId = null;
   cancelClipEdit();
@@ -150,9 +200,18 @@ async function playItemWithQueue(item, queue, seekTo = null) {
   it.lastPlayed = Date.now();
   saveItem(it);
 
-  // Load interval memos
-  Player.clips = await loadClips(it.key);
-  renderClipsAndBands();
+  // Load timestamp memos (migrate legacy {start,end} -> {time})
+  const rawClips = await loadClips(it.key);
+  Player.clips = rawClips
+    .map((c) => ({
+      id: c.id || ('m_' + Math.random().toString(36).slice(2, 8)),
+      time: Number.isFinite(c.time) ? c.time : (Number.isFinite(c.start) ? c.start : 0),
+      text: c.text || '',
+      color: c.color || 'cyan',
+      at: c.at || Date.now(),
+    }))
+    .sort((a, b) => a.time - b.time);
+  renderClipsAndPins();
 
   // Start playback
   const url = mediaUrl(it.path);
@@ -191,36 +250,32 @@ function playQueueOffset(delta) {
   return true;
 }
 
-/* ---------- Timeline & Interval Bands ---------- */
-function renderClipsAndBands() {
+/* ---------- Timeline & Timestamp Memos (Single Point) ---------- */
+function renderClipsAndPins() {
   const list = $('clipList');
-  const bands = $('tlBands');
+  const pins = $('tlPins');
   const dur = getDuration();
   $('clipTabCnt').textContent = Player.clips.length ? `(${Player.clips.length})` : '';
 
-  // Render list
   list.innerHTML = '';
   if (!Player.clips.length) {
     list.innerHTML = `
       <div class="empty-state" style="padding:28px 10px">
         <div style="font-size:26px;opacity:.5">⏱️</div>
-        <div>まだ区間メモがありません</div>
-        <div style="font-size:11.5px;color:var(--fg-faint)">下の欄から開始・終了時刻を決めて追加するか、<br>再生中に <b>I</b> / <b>O</b> キーで範囲指定できます</div>
+        <div>まだタイムスタンプメモがありません</div>
+        <div style="font-size:11.5px;color:var(--fg-faint)">下の欄をクリック（または <b>N</b> キー）すると<br>自動で現在時刻が入り、すぐメモを残せます</div>
       </div>`;
   } else {
     for (const c of Player.clips) {
       const col = CLIP_COLORS[c.color] || CLIP_COLORS.cyan;
       const card = document.createElement('div');
-      card.className = 'clip-card'
-        + (Player.activeClipId === c.id ? ' active' : '')
-        + (Player.loopClipId === c.id ? ' looping' : '');
+      card.className = 'clip-card' + (Player.activeClipId === c.id ? ' active' : '');
       card.dataset.cid = c.id;
       card.style.borderLeftColor = col;
       card.innerHTML = `
         <div class="clip-top">
-          <span class="clip-range">${fmtTime(c.start)} 〜 ${fmtTime(c.end)}</span>
+          <span class="clip-range">${fmtTime(c.time)}</span>
           <span class="clip-acts">
-            <button data-act="loop" class="${Player.loopClipId === c.id ? 'on' : ''}" title="この区間をループ再生">🔁</button>
             <button data-act="edit" title="編集">✎</button>
             <button data-act="del" title="削除">✕</button>
           </span>
@@ -228,13 +283,9 @@ function renderClipsAndBands() {
         <div class="clip-text">${esc(c.text)}</div>
       `;
       card.onclick = () => {
-        seekToSec(c.start);
+        seekToSec(c.time);
         const v = $('videoEl');
         if (v.paused) v.play().catch(() => {});
-      };
-      card.querySelector('[data-act="loop"]').onclick = (e) => {
-        e.stopPropagation();
-        toggleClipLoop(c.id);
       };
       card.querySelector('[data-act="edit"]').onclick = (e) => {
         e.stopPropagation();
@@ -244,110 +295,53 @@ function renderClipsAndBands() {
         e.stopPropagation();
         if (!Player.item) return;
         Player.clips = Player.clips.filter((x) => x.id !== c.id);
-        if (Player.loopClipId === c.id) Player.loopClipId = null;
         if (Player.editingClipId === c.id) cancelClipEdit();
         Player.clips = await saveClips(Player.item.key, Player.clips);
-        renderClipsAndBands();
-        toast('区間メモを削除しました');
+        renderClipsAndPins();
+        renderPlaylist();
+        toast('メモを削除しました');
       };
       list.appendChild(card);
     }
   }
 
-  // Render timeline bands
-  bands.innerHTML = '';
+  // Render timeline pin markers
+  pins.innerHTML = '';
   if (dur > 0) {
     for (const c of Player.clips) {
-      const left = Math.max(0, Math.min(100, (c.start / dur) * 100));
-      const right = Math.max(left, Math.min(100, (c.end / dur) * 100));
-      const width = Math.max(0.6, right - left);
-      const b = document.createElement('div');
-      b.className = 'tl-band'
-        + (Player.activeClipId === c.id ? ' active' : '')
-        + (Player.loopClipId === c.id ? ' looping' : '');
-      b.dataset.cid = c.id;
-      b.style.left = `${left}%`;
-      b.style.width = `${width}%`;
-      b.style.background = CLIP_COLORS[c.color] || CLIP_COLORS.cyan;
-      b.title = `${fmtTime(c.start)}〜${fmtTime(c.end)} ${c.text}`;
-      b.onclick = (e) => {
+      const left = Math.max(0, Math.min(100, (c.time / dur) * 100));
+      const p = document.createElement('div');
+      p.className = 'tl-pin' + (Player.activeClipId === c.id ? ' active' : '');
+      p.dataset.cid = c.id;
+      p.style.left = `${left}%`;
+      p.style.background = CLIP_COLORS[c.color] || CLIP_COLORS.cyan;
+      p.title = `${fmtTime(c.time)} ${c.text}`;
+      p.onclick = (e) => {
         e.stopPropagation();
-        seekToSec(c.start);
+        seekToSec(c.time);
       };
-      bands.appendChild(b);
+      pins.appendChild(p);
     }
   }
-
-  syncLoopBtn();
-  updateDraftBand();
-}
-
-function updateDraftBand() {
-  const el = $('tlDraft');
-  const dur = getDuration();
-  if (!el || !dur) {
-    if (el) el.style.display = 'none';
-    return;
-  }
-  const s = parseTime($('inTime').value);
-  const e = parseTime($('outTime').value);
-  if (!Player.draftActive) { el.style.display = 'none'; return; }
-  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s || (!Player.editingClipId && !$('clipText').value.trim() && s === 0 && e === 15)) {
-    el.style.display = 'none';
-    return;
-  }
-  const left = Math.max(0, Math.min(100, (s / dur) * 100));
-  const right = Math.max(left, Math.min(100, (e / dur) * 100));
-  el.style.left = `${left}%`;
-  el.style.width = `${Math.max(0.5, right - left)}%`;
-  el.style.display = 'block';
-}
-
-function toggleClipLoop(cid) {
-  if (Player.loopClipId === cid) {
-    Player.loopClipId = null;
-    toast('区間ループを解除しました');
-  } else {
-    const c = Player.clips.find((x) => x.id === cid);
-    if (!c) return;
-    Player.loopClipId = cid;
-    seekToSec(c.start);
-    const v = $('videoEl');
-    if (v.paused) v.play().catch(() => {});
-    toast(`🔁 ${fmtTime(c.start)}〜${fmtTime(c.end)} をループ再生`);
-  }
-  renderClipsAndBands();
-}
-
-function syncLoopBtn() {
-  const btn = $('btnLoopClip');
-  if (!btn) return;
-  btn.classList.toggle('on', !!Player.loopClipId);
-  btn.textContent = Player.loopClipId ? '🔁 ループ中' : '🔁 区間ループ';
 }
 
 function startClipEdit(c) {
-  Player.draftActive = true;
   Player.editingClipId = c.id;
-  $('inTime').value = fmtTime(c.start);
-  $('outTime').value = fmtTime(c.end);
+  $('memoTime').value = fmtTime(c.time);
   $('clipText').value = c.text || '';
   setSelectedColor(c.color || 'cyan');
   $('clipEditBadge').style.display = 'inline';
   $('btnCancelEdit').style.display = 'inline-flex';
   $('btnSaveClip').textContent = '✓ 更新する';
   $('clipText').focus();
-  updateDraftBand();
 }
 
 function cancelClipEdit() {
-  Player.draftActive = false;
   Player.editingClipId = null;
   $('clipEditBadge').style.display = 'none';
   $('btnCancelEdit').style.display = 'none';
-  $('btnSaveClip').textContent = '＋ 区間メモを追加';
+  $('btnSaveClip').textContent = '＋ メモを追加';
   $('clipText').value = '';
-  updateDraftBand();
 }
 
 function setSelectedColor(c) {
@@ -355,6 +349,16 @@ function setSelectedColor(c) {
   $('colorDots').querySelectorAll('.cdot').forEach((d) => {
     d.classList.toggle('on', d.dataset.c === Player.selectedColor);
   });
+}
+
+function captureNowToComposer(focusInput = false) {
+  const t = Math.floor(($('videoEl').currentTime) || 0);
+  $('memoTime').value = fmtTime(t);
+  if (focusInput) {
+    if (!Player.rightOpen) $('pToggleRight').click();
+    $('tabClips').click();
+    $('clipText').focus();
+  }
 }
 
 async function saveComposerClip() {
@@ -369,39 +373,33 @@ async function saveComposerClip() {
     return;
   }
   const dur = getDuration();
-  let s = parseTime($('inTime').value);
-  let e = parseTime($('outTime').value);
+  let t = parseTime($('memoTime').value);
   const cur = $('videoEl').currentTime || 0;
-  if (!Number.isFinite(s)) s = Math.floor(cur);
-  if (!Number.isFinite(e) || e <= s) e = Math.min(dur || (s + 15), s + 15);
-  if (dur > 0) {
-    s = Math.max(0, Math.min(dur, s));
-    e = Math.max(s + 1, Math.min(dur, e));
-  }
+  if (!Number.isFinite(t)) t = Math.floor(cur);
+  if (dur > 0) t = Math.max(0, Math.min(dur, t));
 
   if (Player.editingClipId) {
     const idx = Player.clips.findIndex((x) => x.id === Player.editingClipId);
     if (idx >= 0) {
-      Player.clips[idx] = { ...Player.clips[idx], start: s, end: e, text, color: Player.selectedColor, at: Date.now() };
+      Player.clips[idx] = { ...Player.clips[idx], time: t, text, color: Player.selectedColor, at: Date.now() };
     }
     cancelClipEdit();
-    toast('区間メモを更新しました');
+    toast('メモを更新しました');
   } else {
     Player.clips.push({
       id: 'm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
-      start: s,
-      end: e,
+      time: t,
       text,
       color: Player.selectedColor,
       at: Date.now(),
     });
     $('clipText').value = '';
-    Player.draftActive = false;
-    toast('区間メモを追加しました');
+    toast(`${fmtTime(t)} にメモを追加しました`);
   }
 
   Player.clips = await saveClips(Player.item.key, Player.clips);
-  renderClipsAndBands();
+  renderClipsAndPins();
+  renderPlaylist();
   syncLiveClip(cur);
 }
 
@@ -449,11 +447,19 @@ function updateTimelineUI() {
 }
 
 function syncLiveClip(cur) {
-  const hit = Player.clips.find((c) => cur >= c.start && cur <= c.end) || null;
+  // Show timestamp memo for 5 seconds after passing its timestamp
+  let hit = null;
+  for (let i = Player.clips.length - 1; i >= 0; i--) {
+    const c = Player.clips[i];
+    if (cur >= c.time && cur <= c.time + 5) {
+      hit = c;
+      break;
+    }
+  }
   const nextId = hit ? hit.id : null;
   const sub = $('liveSub');
   if (hit) {
-    sub.innerHTML = `<span class="live-sub-time">${fmtTime(hit.start)}〜${fmtTime(hit.end)}</span>${esc(hit.text)}`;
+    sub.innerHTML = `<span class="live-sub-time">${fmtTime(hit.time)}</span>${esc(hit.text)}`;
     sub.classList.add('show');
   } else {
     sub.classList.remove('show');
@@ -468,7 +474,7 @@ function syncLiveClip(cur) {
         el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
     });
-    $('tlBands').querySelectorAll('.tl-band').forEach((el) => {
+    $('tlPins').querySelectorAll('.tl-pin').forEach((el) => {
       el.classList.toggle('active', el.dataset.cid === nextId);
     });
   }
@@ -488,7 +494,6 @@ function initPlayer() {
   syncEndModeBtn();
   syncSkipLabels();
 
-  // Video events
   video.addEventListener('loadedmetadata', () => {
     const dur = Number.isFinite(video.duration) ? video.duration : 0;
     if (Player.item && dur > 0) {
@@ -502,7 +507,8 @@ function initPlayer() {
         try { video.currentTime = s; } catch (_) {}
       }
     }
-    renderClipsAndBands();
+    renderClipsAndPins();
+    renderPlaylist();
     updateTimelineUI();
   });
 
@@ -519,18 +525,9 @@ function initPlayer() {
 
   video.addEventListener('timeupdate', () => {
     const cur = video.currentTime || 0;
-    // Interval loop check
-    if (Player.loopClipId) {
-      const lc = Player.clips.find((x) => x.id === Player.loopClipId);
-      if (lc && cur >= lc.end) {
-        video.currentTime = lc.start;
-        return;
-      }
-    }
     updateTimelineUI();
     syncLiveClip(cur);
 
-    // Periodically persist playback position
     const now = Date.now();
     if (Player.item && now - Player.lastSavePosAt > 4000) {
       Player.lastSavePosAt = now;
@@ -561,11 +558,19 @@ function initPlayer() {
     }
   });
 
-  // Click video to play/pause, dblclick to fullscreen
   video.addEventListener('click', togglePlay);
   video.addEventListener('dblclick', toggleFullscreen);
 
+  // Playlist filter
+  $('plFilter').oninput = renderPlaylist;
+
   // Topbar buttons
+  $('pToggleLeft').onclick = () => {
+    Player.leftOpen = !Player.leftOpen;
+    $('playerLeft').classList.toggle('collapsed', !Player.leftOpen);
+    $('playerLeftResize').style.display = Player.leftOpen ? '' : 'none';
+    $('pToggleLeft').classList.toggle('on', Player.leftOpen);
+  };
   $('pBack').onclick = () => switchView(AppState.prevView || 'shelf');
   $('pPinBtn').onclick = () => {
     if (!Player.item) return;
@@ -599,37 +604,7 @@ function initPlayer() {
     seekToSec((video.currentTime || 0) + s);
     flashStage(`+${s}秒`);
   };
-
-  $('btnMarkIn').onclick = () => {
-    const t = Math.floor(video.currentTime || 0);
-    $('inTime').value = fmtTime(t);
-    const out = parseTime($('outTime').value);
-    if (!Number.isFinite(out) || out <= t) {
-      $('outTime').value = fmtTime(Math.min(getDuration() || (t + 15), t + 15));
-    }
-    Player.draftActive = true;
-    updateDraftBand();
-    flashStage(`開始点 ${fmtTime(t)}`);
-  };
-  $('btnMarkOut').onclick = () => {
-    const t = Math.ceil(video.currentTime || 0);
-    $('outTime').value = fmtTime(t);
-    Player.draftActive = true;
-    updateDraftBand();
-    $('clipText').focus();
-    flashStage(`終了点 ${fmtTime(t)}`);
-  };
-  $('btnLoopClip').onclick = () => {
-    if (Player.loopClipId) {
-      toggleClipLoop(Player.loopClipId);
-    } else if (Player.activeClipId) {
-      toggleClipLoop(Player.activeClipId);
-    } else if (Player.clips.length) {
-      toggleClipLoop(Player.clips[0].id);
-    } else {
-      toast('ループする区間メモがまだありません');
-    }
-  };
+  $('btnQuickMemo').onclick = () => captureNowToComposer(true);
 
   $('btnEndMode').onclick = () => {
     const idx = END_MODES.findIndex((m) => m.id === Store.prefs.endMode);
@@ -683,10 +658,17 @@ function initPlayer() {
     if (!dur) return;
     const { ratio, sec } = clientXToSec(e.clientX);
     if (scrubbing) seekToSec(sec);
-    const hit = Player.clips.find((c) => sec >= c.start && sec <= c.end);
+    // Find closest pin within ~1.5% of duration
+    const tol = Math.max(2, dur * 0.015);
+    let near = null;
+    let bestD = Infinity;
+    for (const c of Player.clips) {
+      const d = Math.abs(c.time - sec);
+      if (d <= tol && d < bestD) { bestD = d; near = c; }
+    }
     tlTip.style.left = `${ratio * 100}%`;
-    tlTip.innerHTML = hit
-      ? `<b>${fmtTime(sec)}</b> ${esc(hit.text.slice(0, 40))}`
+    tlTip.innerHTML = near
+      ? `<b>${fmtTime(near.time)}</b> ${esc(near.text.slice(0, 40))}`
       : `<b>${fmtTime(sec)}</b>`;
     tlTip.style.display = 'block';
   });
@@ -711,12 +693,13 @@ function initPlayer() {
     };
   });
 
-  // Composer controls
-  $('btnInNow').onclick = () => $('btnMarkIn').click();
-  $('btnOutNow').onclick = () => $('btnMarkOut').click();
-  const markDraft = () => { Player.draftActive = true; updateDraftBand(); };
-  $('inTime').oninput = markDraft;
-  $('outTime').oninput = markDraft;
+  // Composer controls: auto-capture current time on focus when adding a new memo
+  $('btnTimeNow').onclick = () => captureNowToComposer(false);
+  $('clipText').addEventListener('focus', () => {
+    if (!Player.editingClipId && !$('clipText').value.trim()) {
+      captureNowToComposer(false);
+    }
+  });
   $('clipText').onkeydown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -773,12 +756,9 @@ function initPlayer() {
       e.preventDefault();
       if (e.altKey) playQueueOffset(1);
       else { seekToSec((video.currentTime || 0) + skip); flashStage(`+${skip}秒`); }
-    } else if (e.key === 'i' || e.key === 'I') {
+    } else if (e.key === 'n' || e.key === 'N') {
       e.preventDefault();
-      $('btnMarkIn').click();
-    } else if (e.key === 'o' || e.key === 'O') {
-      e.preventDefault();
-      $('btnMarkOut').click();
+      captureNowToComposer(true);
     } else if (e.key === 'm' || e.key === 'M') {
       e.preventDefault();
       $('btnMute').click();

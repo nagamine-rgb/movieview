@@ -605,18 +605,19 @@ function renderHome() {
     const strip = sec.querySelector('.memo-strip');
     for (const it of memos) {
       const m = it.lastMemo;
+      const tSec = Number.isFinite(m.time) ? m.time : (Number.isFinite(m.start) ? m.start : 0);
       const card = document.createElement('div');
       card.className = 'memo-jump';
       card.innerHTML = `
         <div class="memo-jump-top">
-          <span class="clip-range">${fmtTime(m.start)} 〜 ${fmtTime(m.end)}</span>
+          <span class="clip-range">${fmtTime(tSec)}</span>
           <span class="memo-jump-title">${esc(stripExt(it.name))}</span>
         </div>
         <div class="memo-jump-txt">${esc(m.text)}</div>
       `;
       card.onclick = () => {
         if (window.playItemWithQueue) {
-          window.playItemWithQueue(it, { label: 'シーンメモ', items: [it], index: 0 }, m.start);
+          window.playItemWithQueue(it, { label: 'シーンメモ', items: [it], index: 0 }, tSec);
         }
       };
       strip.appendChild(card);
