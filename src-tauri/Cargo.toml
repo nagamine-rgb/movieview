@@ -1,6 +1,6 @@
 [package]
 name = "movieview"
-version = "0.2.0"
+version = "0.2.1"
 description = "MovieView - 動画・音声プレイヤー＆タイムライン区間メモ"
 edition = "2021"
 

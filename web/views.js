@@ -9,7 +9,8 @@ const ShelfUI = {
   filter: 'all',   // 'all' | 'unwatched' | 'watching' | 'done' | 'audio'
   sort: 'name',    // 'name' | 'recent' | 'mtime'
   search: '',
-  selectedKey: null,
+  selectedKeys: new Set(),
+  anchorKey: null,
 };
 
 /* ---------- Merged All Library Items ---------- */
@@ -78,12 +79,20 @@ function buildMediaCard(item, { selected = false, onSelect, onPlay, draggable = 
     if (AppState.view === 'shelf') renderShelf();
   };
 
-  card.onclick = () => { if (onSelect) onSelect(it); };
+  card.onclick = (e) => { if (onSelect) onSelect(it, e); };
   card.ondblclick = () => { if (onPlay) onPlay(it); };
 
   if (draggable) {
     card.addEventListener('dragstart', (e) => {
-      ensureItem(it);
+      const keys = ShelfUI.selectedKeys.has(it.key) && ShelfUI.selectedKeys.size > 1
+        ? Array.from(ShelfUI.selectedKeys)
+        : [it.key];
+      const all = getAllLibraryItems();
+      for (const k of keys) {
+        const found = Store.items[k] || all.find((x) => x.key === k);
+        if (found) ensureItem(found);
+      }
+      e.dataTransfer.setData('text/movieview-keys', JSON.stringify(keys));
       e.dataTransfer.setData('text/movieview-key', it.key);
       e.dataTransfer.effectAllowed = 'copy';
     });
@@ -195,6 +204,80 @@ function renderDetailPane(containerId, item, onRefresh, queueBuilder) {
     clearTimeout(saveT);
     saveT = setTimeout(() => saveItem(it), 300);
   };
+}
+
+function renderMultiDetailPane(containerId, items, onRefresh) {
+  const el = $(containerId);
+  if (!el) return;
+  const count = items.length;
+  const allPinned = items.every((x) => (Store.items[x.key] || x).pinned);
+
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div class="det-name">${count} 件を選択中</div>
+      <button class="btn ghost sm" id="${containerId}_clr">選択解除</button>
+    </div>
+    <div style="font-size:11.5px;color:var(--fg-dim);line-height:1.5">
+      左のスマートフォルダへドラッグ＆ドロップするか、下のチェックボックスからまとめて分類できます。
+    </div>
+    <div class="det-acts">
+      <button class="btn ${allPinned ? 'on' : ''}" id="${containerId}_pinall" style="flex:1">
+        ${allPinned ? '📌 まとめてピン留め解除' : '📌 まとめてホームにピン留め'}
+      </button>
+    </div>
+    <div class="det-sec">
+      <div class="det-sec-lbl">
+        <span>スマートフォルダ（一括分類）</span>
+        <button class="btn ghost sm" id="${containerId}_addf">＋ 新規</button>
+      </div>
+      <div class="tag-list" id="${containerId}_tags"></div>
+    </div>
+  `;
+
+  $(`${containerId}_clr`).onclick = () => {
+    ShelfUI.selectedKeys.clear();
+    ShelfUI.anchorKey = null;
+    if (onRefresh) onRefresh();
+  };
+
+  $(`${containerId}_pinall`).onclick = () => {
+    const next = !allPinned;
+    for (const raw of items) togglePin(raw, next);
+    toast(next ? `📌 ${count} 件をピン留めしました` : `${count} 件のピン留めを解除しました`);
+    if (onRefresh) onRefresh();
+  };
+
+  $(`${containerId}_addf`).onclick = () => promptNewFolder(null, (f) => {
+    for (const raw of items) setItemFolder(raw, f.id, true);
+    toast(`「${f.name}」に ${count} 件を追加しました`);
+    if (onRefresh) onRefresh();
+  });
+
+  const tagsEl = $(`${containerId}_tags`);
+  if (!Store.folders.length) {
+    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint);padding:4px 2px">まだスマートフォルダがありません。「＋ 新規」から作成できます。</div>`;
+  } else {
+    for (const { folder, depth } of flattenFolders()) {
+      const inCnt = items.filter((raw) => {
+        const it = Store.items[raw.key] || raw;
+        return Array.isArray(it.folders) && it.folders.includes(folder.id);
+      }).length;
+      const lbl = document.createElement('label');
+      lbl.className = 'tag-chk';
+      lbl.style.paddingLeft = `${8 + depth * 14}px`;
+      lbl.innerHTML = `<input type="checkbox"><span>🏷️ ${esc(folder.name)}</span><span style="margin-left:auto;font-size:11px;color:var(--fg-faint)">${inCnt}/${count}</span>`;
+      const cb = lbl.querySelector('input');
+      cb.checked = inCnt === count;
+      cb.indeterminate = inCnt > 0 && inCnt < count;
+      cb.onchange = () => {
+        const add = cb.checked;
+        for (const raw of items) setItemFolder(raw, folder.id, add);
+        toast(add ? `「${folder.name}」に ${count} 件を追加しました` : `「${folder.name}」から ${count} 件を外しました`);
+        if (onRefresh) onRefresh();
+      };
+      tagsEl.appendChild(lbl);
+    }
+  }
 }
 
 function flattenFolders(parentId = null, depth = 0) {
@@ -498,9 +581,9 @@ function renderShelfTree() {
       `;
       row.onclick = () => { ShelfUI.mode = 'smart'; ShelfUI.folderId = folder.id; ShelfUI.root = ''; ShelfUI.subDir = ''; renderShelf(); };
 
-      // Drag & drop cards onto smart folder
+      // Drag & drop cards (single or multi-select) onto smart folder
       row.addEventListener('dragover', (e) => {
-        if (e.dataTransfer.types.includes('text/movieview-key')) {
+        if (e.dataTransfer.types.includes('text/movieview-keys') || e.dataTransfer.types.includes('text/movieview-key')) {
           e.preventDefault();
           row.classList.add('drop-over');
         }
@@ -508,11 +591,25 @@ function renderShelfTree() {
       row.addEventListener('dragleave', () => row.classList.remove('drop-over'));
       row.addEventListener('drop', (e) => {
         row.classList.remove('drop-over');
-        const key = e.dataTransfer.getData('text/movieview-key');
-        const target = Store.items[key] || all.find((x) => x.key === key);
-        if (target) {
-          setItemFolder(target, folder.id, true);
-          toast(`「${folder.name}」に追加しました`);
+        let keys = [];
+        const rawList = e.dataTransfer.getData('text/movieview-keys');
+        if (rawList) {
+          try { keys = JSON.parse(rawList); } catch (_) {}
+        }
+        if (!Array.isArray(keys) || !keys.length) {
+          const single = e.dataTransfer.getData('text/movieview-key');
+          if (single) keys = [single];
+        }
+        let added = 0;
+        for (const key of keys) {
+          const target = Store.items[key] || all.find((x) => x.key === key);
+          if (target) {
+            setItemFolder(target, folder.id, true);
+            added++;
+          }
+        }
+        if (added > 0) {
+          toast(added > 1 ? `「${folder.name}」に ${added} 件を追加しました` : `「${folder.name}」に追加しました`);
           renderShelf();
         }
       });
@@ -588,6 +685,16 @@ function renderShelf() {
     index: Math.max(0, items.findIndex((x) => x.key === it.key)),
   });
 
+  const updateShelfSelectionUI = () => {
+    grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('selected', ShelfUI.selectedKeys.has(c.dataset.key)));
+    const selList = items.filter((x) => ShelfUI.selectedKeys.has(x.key));
+    if (selList.length > 1) {
+      renderMultiDetailPane('shelfDetailBody', selList, () => renderShelf());
+    } else {
+      renderDetailPane('shelfDetailBody', selList[0] || null, () => renderShelf(), buildQ);
+    }
+  };
+
   if (!items.length) {
     grid.innerHTML = `
       <div class="empty-state" style="grid-column:1/-1">
@@ -596,14 +703,32 @@ function renderShelf() {
         <div style="font-size:12px;color:var(--fg-faint)">「＋ フォルダを追加」または「ファイルを開く」で追加してください</div>
       </div>`;
   } else {
-    for (const it of items) {
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
       const card = buildMediaCard(it, {
-        selected: ShelfUI.selectedKey === it.key,
+        selected: ShelfUI.selectedKeys.has(it.key),
         draggable: true,
-        onSelect: () => {
-          ShelfUI.selectedKey = it.key;
-          grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('selected', c.dataset.key === it.key));
-          renderDetailPane('shelfDetailBody', it, () => renderShelf(), buildQ);
+        onSelect: (_item, e) => {
+          if (e && e.shiftKey && ShelfUI.anchorKey) {
+            const aIdx = items.findIndex((x) => x.key === ShelfUI.anchorKey);
+            if (aIdx >= 0) {
+              if (!e.ctrlKey && !e.metaKey) ShelfUI.selectedKeys.clear();
+              const lo = Math.min(aIdx, idx);
+              const hi = Math.max(aIdx, idx);
+              for (let k = lo; k <= hi; k++) ShelfUI.selectedKeys.add(items[k].key);
+            } else {
+              ShelfUI.selectedKeys = new Set([it.key]);
+              ShelfUI.anchorKey = it.key;
+            }
+          } else if (e && (e.ctrlKey || e.metaKey)) {
+            if (ShelfUI.selectedKeys.has(it.key)) ShelfUI.selectedKeys.delete(it.key);
+            else ShelfUI.selectedKeys.add(it.key);
+            ShelfUI.anchorKey = it.key;
+          } else {
+            ShelfUI.selectedKeys = new Set([it.key]);
+            ShelfUI.anchorKey = it.key;
+          }
+          updateShelfSelectionUI();
         },
         onPlay: () => {
           if (window.playItemWithQueue) window.playItemWithQueue(it, buildQ(it));
@@ -613,8 +738,7 @@ function renderShelf() {
     }
   }
 
-  const sel = items.find((x) => x.key === ShelfUI.selectedKey) || null;
-  renderDetailPane('shelfDetailBody', sel, () => renderShelf(), buildQ);
+  updateShelfSelectionUI();
 }
 
 /* ==================== 3. SETTINGS MODAL ==================== */
@@ -744,6 +868,25 @@ function initViews() {
       syncCardSize((Store.prefs.cardSize || 224) + (e.deltaY < 0 ? 18 : -18));
     }
   }, { passive: false });
+
+  // Shelf keyboard shortcuts: Ctrl+A (select all), Esc (clear selection)
+  window.addEventListener('keydown', (e) => {
+    if (AppState.view !== 'shelf') return;
+    if ($('modalBg').classList.contains('show')) return;
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+      e.preventDefault();
+      const items = getShelfItems();
+      ShelfUI.selectedKeys = new Set(items.map((x) => x.key));
+      if (items.length) ShelfUI.anchorKey = items[0].key;
+      renderShelf();
+    } else if (e.key === 'Escape' && ShelfUI.selectedKeys.size > 0) {
+      ShelfUI.selectedKeys.clear();
+      ShelfUI.anchorKey = null;
+      renderShelf();
+    }
+  });
 }
 
 window.initViews = initViews;
