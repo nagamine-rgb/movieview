@@ -809,26 +809,34 @@ async function bootApp() {
     }
   };
 
-  // Drag & Drop (Browser + Tauri)
+  // Drag & Drop (External OS Files only; ignore internal card drags)
   let dragCnt = 0;
+  const isExternalFileDrag = (e) => {
+    if (window.__mvInternalDrag) return false;
+    const types = (e.dataTransfer && e.dataTransfer.types) ? Array.from(e.dataTransfer.types) : [];
+    if (types.includes('text/movieview-keys') || types.includes('text/movieview-key')) return false;
+    return types.includes('Files');
+  };
   window.addEventListener('dragenter', (e) => {
-    if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+    if (isExternalFileDrag(e)) {
       dragCnt++;
       $('dropOv').classList.add('show');
     }
   });
   window.addEventListener('dragleave', () => {
+    if (!dragCnt) return;
     dragCnt = Math.max(0, dragCnt - 1);
     if (!dragCnt) $('dropOv').classList.remove('show');
   });
   window.addEventListener('dragover', (e) => {
-    if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+    if (isExternalFileDrag(e)) {
       e.preventDefault();
     }
   });
   window.addEventListener('drop', (e) => {
     dragCnt = 0;
     $('dropOv').classList.remove('show');
+    if (!isExternalFileDrag(e)) return;
     const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
     if (!files.length) return;
     e.preventDefault();

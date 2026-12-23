@@ -690,6 +690,52 @@ fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
     app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn move_file(src: String, dest_dir: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src_p = PathBuf::from(&src);
+        let dst_dir = PathBuf::from(&dest_dir);
+        if !src_p.exists() {
+            return Err(format!("移動元のファイルが見つかりません: {src}"));
+        }
+        if !dst_dir.is_dir() {
+            return Err(format!("移動先フォルダが見つかりません: {dest_dir}"));
+        }
+        let fname = src_p.file_name().ok_or_else(|| "ファイル名を取得できません".to_string())?;
+        let dst_p = dst_dir.join(fname);
+        if src_p == dst_p {
+            return Ok(dst_p.to_string_lossy().to_string());
+        }
+        if dst_p.exists() {
+            return Err(format!("移動先に同名のファイルが既に存在します: {}", fname.to_string_lossy()));
+        }
+        if let Err(e) = fs::rename(&src_p, &dst_p) {
+            if src_p.is_file() {
+                fs::copy(&src_p, &dst_p).map_err(|ce| format!("移動に失敗しました: {ce}"))?;
+                fs::remove_file(&src_p).map_err(|re| format!("元ファイルの削除に失敗しました: {re}"))?;
+            } else {
+                return Err(format!("移動に失敗しました: {e}"));
+            }
+        }
+        Ok(dst_p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&path);
+        if !p.exists() {
+            return Err(format!("ファイルが見つかりません: {path}"));
+        }
+        trash::delete(&p).map_err(|e| format!("ゴミ箱への移動に失敗しました: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -722,6 +768,8 @@ pub fn run() {
             thumbs_clear,
             pick_folder,
             pick_files,
+            move_file,
+            delete_path,
             initial_files,
             reveal_path
         ])

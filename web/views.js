@@ -13,6 +13,174 @@ const ShelfUI = {
   anchorKey: null,
 };
 
+function joinDirPath(root, dir) {
+  if (!dir) return root;
+  const sep = root.includes('\\') ? '\\' : '/';
+  const r = root.endsWith('\\') || root.endsWith('/') ? root.slice(0, -1) : root;
+  return r + sep + dir.split('/').join(sep);
+}
+
+function setEagleDragGhost(e, thumbUrl, label, count) {
+  const ghost = document.createElement('div');
+  ghost.style.cssText = [
+    'position:fixed', 'top:-9999px', 'left:-9999px',
+    'width:128px', 'border-radius:8px', 'overflow:hidden',
+    'background:#121722', 'border:1.5px solid #38bdf8',
+    'box-shadow:0 8px 20px rgba(0,0,0,.6)', 'pointer-events:none',
+    'font:600 11px/1.3 "Segoe UI",sans-serif', 'color:#e7edf7',
+  ].join(';');
+  ghost.innerHTML = `
+    <div style="height:66px;background:#070a10;position:relative;display:grid;place-items:center;overflow:hidden">
+      ${thumbUrl ? `<img src="${esc(thumbUrl)}" style="width:100%;height:100%;object-fit:cover">` : '<span style="font-size:20px">🎬</span>'}
+      ${count > 1 ? `<span style="position:absolute;top:4px;right:4px;background:#38bdf8;color:#06121e;padding:1px 6px;border-radius:10px;font-weight:800;font-size:10.5px">${count}件</span>` : ''}
+    </div>
+    <div style="padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(count > 1 ? `${count} 件のファイル` : label)}</div>
+  `;
+  document.body.appendChild(ghost);
+  // Cursor sits cleanly at the top edge above the ghost so target folders remain 100% visible
+  e.dataTransfer.setDragImage(ghost, 64, -10);
+  setTimeout(() => ghost.remove(), 0);
+}
+
+function releaseMediaIfPlaying(keys) {
+  const set = new Set(keys);
+  const v = $('videoEl');
+  if (typeof Player !== 'undefined' && Player.item && set.has(Player.item.key)) {
+    if (v) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
+    Player.item = null;
+    $('stageEmpty').classList.remove('hidden');
+    $('navPlayer').classList.remove('playing-dot');
+  }
+}
+
+async function moveItemsToDir(items, destDir, destLabel) {
+  if (!IS_TAURI) { toast('ファイルの移動はデスクトップアプリ版で利用できます'); return; }
+  const targets = items.filter((it) => it && it.path);
+  if (!targets.length) { toast('移動できるファイルが見つかりません'); return; }
+  const listHtml = targets.slice(0, 6).map((x) => `<li>${esc(x.name || baseName(x.path))}</li>`).join('')
+    + (targets.length > 6 ? `<li>…ほか ${targets.length - 6} 件</li>` : '');
+  openModal('ファイルを別のフォルダへ移動', `
+    <div>${targets.length} 件のファイルを「<b>${esc(destLabel || destDir)}</b>」へ移動しますか？</div>
+    <ul style="margin:6px 0;padding-left:20px;font-size:12px;color:var(--fg-dim)">${listHtml}</ul>
+    <div style="font-size:11.5px;color:var(--fg-faint)">PC上の実ファイルを移動します。区間メモ・感想・スマートフォルダ・ピン留めはそのまま引き継がれます。</div>
+  `, [
+    { label: 'キャンセル', cls: 'ghost' },
+    {
+      label: '移動する',
+      cls: 'pri',
+      onClick: async () => {
+        releaseMediaIfPlaying(targets.map((x) => x.key));
+        let moved = 0;
+        let failed = 0;
+        for (const it of targets) {
+          try {
+            const newPath = await tauriInvoke('move_file', { src: it.path, destDir });
+            const st = Store.items[it.key];
+            if (st) { st.path = newPath; saveItem(st); }
+            moved++;
+          } catch (err) {
+            failed++;
+            console.warn('move_file error:', it.path, err);
+          }
+        }
+        if (moved > 0) {
+          ShelfUI.selectedKeys.clear();
+          ShelfUI.anchorKey = null;
+          await scanAllRoots();
+          renderShelf();
+        }
+        toast(failed ? `${moved} 件移動しました（${failed} 件失敗）` : `${moved} 件を「${destLabel || baseName(destDir)}」へ移動しました`);
+      },
+    },
+  ]);
+}
+
+function promptMoveItems(items) {
+  if (!IS_TAURI) { toast('ファイルの移動はデスクトップアプリ版で利用できます'); return; }
+  const dirs = [];
+  for (const root of Store.prefs.roots) {
+    dirs.push({ full: root, label: baseName(root) || root });
+    const subDirs = Array.from(new Set(Library.entries.filter((e) => e.root === root && e.dir).map((e) => e.dir)))
+      .sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+    for (const d of subDirs) {
+      dirs.push({ full: joinDirPath(root, d), label: `${baseName(root)}/${d}` });
+    }
+  }
+  const opts = dirs.map((d) => `<option value="${esc(d.full)}">${esc(d.label)}</option>`).join('');
+  openModal('移動先フォルダを選択', `
+    <div class="det-sec">
+      <label class="det-sec-lbl">${items.length} 件の移動先フォルダ</label>
+      ${dirs.length
+        ? `<select class="sel" id="moveDestSel" style="width:100%">${opts}</select>`
+        : '<div style="font-size:12px;color:var(--fg-dim)">登録フォルダがありません。「PCから選ぶ…」を使ってください。</div>'}
+    </div>
+  `, [
+    { label: 'キャンセル', cls: 'ghost' },
+    {
+      label: 'PCから選ぶ…',
+      onClick: async () => {
+        const picked = await tauriInvoke('pick_folder').catch(() => null);
+        if (picked) moveItemsToDir(items, picked, baseName(picked) || picked);
+      },
+    },
+    ...(dirs.length ? [{
+      label: 'ここへ移動',
+      cls: 'pri',
+      onClick: () => {
+        const dest = $('moveDestSel').value;
+        const found = dirs.find((d) => d.full === dest);
+        moveItemsToDir(items, dest, found ? found.label : baseName(dest));
+      },
+    }] : []),
+  ]);
+}
+
+function deleteItemsFromDisk(items) {
+  if (!IS_TAURI) { toast('ファイルの削除はデスクトップアプリ版で利用できます'); return; }
+  const targets = items.filter((it) => it && it.path);
+  if (!targets.length) { toast('削除できるファイルが見つかりません'); return; }
+  const listHtml = targets.slice(0, 6).map((x) => `<li>${esc(x.name || baseName(x.path))}</li>`).join('')
+    + (targets.length > 6 ? `<li>…ほか ${targets.length - 6} 件</li>` : '');
+  openModal('ファイルをゴミ箱へ削除', `
+    <div>${targets.length} 件のファイルを Windows のゴミ箱へ移動しますか？</div>
+    <ul style="margin:6px 0;padding-left:20px;font-size:12px;color:var(--fg-dim)">${listHtml}</ul>
+    <div style="font-size:11.5px;color:var(--fg-faint)">※ PC上の実ファイルがゴミ箱へ移動されます（必要に応じて Windows のゴミ箱から復元できます）。</div>
+  `, [
+    { label: 'キャンセル', cls: 'ghost' },
+    {
+      label: 'ゴミ箱へ移動',
+      cls: 'danger',
+      onClick: async () => {
+        releaseMediaIfPlaying(targets.map((x) => x.key));
+        let deleted = 0;
+        let failed = 0;
+        const delPaths = new Set();
+        for (const it of targets) {
+          try {
+            await tauriInvoke('delete_path', { path: it.path });
+            delPaths.add(it.path);
+            deleted++;
+          } catch (err) {
+            failed++;
+            console.warn('delete_path error:', it.path, err);
+          }
+        }
+        if (deleted > 0) {
+          Library.entries = Library.entries.filter((e) => !delPaths.has(e.path));
+          ShelfUI.selectedKeys.clear();
+          ShelfUI.anchorKey = null;
+          renderShelf();
+        }
+        toast(failed ? `${deleted} 件削除しました（${failed} 件失敗）` : `${deleted} 件をゴミ箱へ移動しました`);
+      },
+    },
+  ]);
+}
+
 /* ---------- Merged All Library Items ---------- */
 function getAllLibraryItems() {
   if (!Library.entries.length) {
@@ -43,7 +211,7 @@ function buildMediaCard(item, { selected = false, onSelect, onPlay, draggable = 
 
   card.innerHTML = `
     <div class="card-thumb ${isAudio ? 'audio-cover' : ''}">
-      <img data-thumb-key="${esc(it.key)}" alt="" style="display:none">
+      <img data-thumb-key="${esc(it.key)}" alt="" draggable="false" style="display:none">
       <div class="card-ph">
         ${isAudio
           ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>AUDIO</span>'
@@ -84,6 +252,7 @@ function buildMediaCard(item, { selected = false, onSelect, onPlay, draggable = 
 
   if (draggable) {
     card.addEventListener('dragstart', (e) => {
+      window.__mvInternalDrag = true;
       const keys = ShelfUI.selectedKeys.has(it.key) && ShelfUI.selectedKeys.size > 1
         ? Array.from(ShelfUI.selectedKeys)
         : [it.key];
@@ -94,7 +263,11 @@ function buildMediaCard(item, { selected = false, onSelect, onPlay, draggable = 
       }
       e.dataTransfer.setData('text/movieview-keys', JSON.stringify(keys));
       e.dataTransfer.setData('text/movieview-key', it.key);
-      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.effectAllowed = 'copyMove';
+      setEagleDragGhost(e, ThumbMem.get(it.key) || '', stripExt(it.name), keys.length);
+    });
+    card.addEventListener('dragend', () => {
+      setTimeout(() => { window.__mvInternalDrag = false; }, 30);
     });
   }
   return card;
@@ -140,6 +313,11 @@ function renderDetailPane(containerId, item, onRefresh, queueBuilder) {
       <button class="btn ${it.pinned ? 'on' : ''}" id="${containerId}_pin">${it.pinned ? '📌 ピン留め済' : '📌 ピン留め'}</button>
       ${IS_TAURI && it.path ? `<button class="btn icon" id="${containerId}_rev" title="エクスプローラーで開く">📁</button>` : ''}
     </div>
+    ${IS_TAURI && it.path ? `
+    <div class="det-acts">
+      <button class="btn sm" id="${containerId}_move" style="flex:1">フォルダへ移動…</button>
+      <button class="btn sm danger" id="${containerId}_del" style="flex:1">ゴミ箱へ削除</button>
+    </div>` : ''}
     <div class="det-sec">
       <div class="det-sec-lbl">
         <span>スマートフォルダ（複数選択可）</span>
@@ -172,6 +350,10 @@ function renderDetailPane(containerId, item, onRefresh, queueBuilder) {
   if (revBtn) {
     revBtn.onclick = () => tauriInvoke('reveal_path', { path: it.path }).catch(() => toast('フォルダを開けませんでした'));
   }
+  const moveBtn = $(`${containerId}_move`);
+  if (moveBtn) moveBtn.onclick = () => promptMoveItems([it]);
+  const delBtn = $(`${containerId}_del`);
+  if (delBtn) delBtn.onclick = () => deleteItemsFromDisk([it]);
 
   $(`${containerId}_addf`).onclick = () => promptNewFolder(null, (f) => {
     setItemFolder(it, f.id, true);
@@ -225,6 +407,11 @@ function renderMultiDetailPane(containerId, items, onRefresh) {
         ${allPinned ? '📌 まとめてピン留め解除' : '📌 まとめてホームにピン留め'}
       </button>
     </div>
+    ${IS_TAURI ? `
+    <div class="det-acts">
+      <button class="btn sm" id="${containerId}_moveall" style="flex:1">${count} 件をフォルダへ移動…</button>
+      <button class="btn sm danger" id="${containerId}_delall" style="flex:1">${count} 件をゴミ箱へ削除</button>
+    </div>` : ''}
     <div class="det-sec">
       <div class="det-sec-lbl">
         <span>スマートフォルダ（一括分類）</span>
@@ -246,6 +433,11 @@ function renderMultiDetailPane(containerId, items, onRefresh) {
     toast(next ? `📌 ${count} 件をピン留めしました` : `${count} 件のピン留めを解除しました`);
     if (onRefresh) onRefresh();
   };
+
+  const moveAllBtn = $(`${containerId}_moveall`);
+  if (moveAllBtn) moveAllBtn.onclick = () => promptMoveItems(items);
+  const delAllBtn = $(`${containerId}_delall`);
+  if (delAllBtn) delAllBtn.onclick = () => deleteItemsFromDisk(items);
 
   $(`${containerId}_addf`).onclick = () => promptNewFolder(null, (f) => {
     for (const raw of items) setItemFolder(raw, f.id, true);
@@ -494,12 +686,37 @@ function renderShelfTree() {
   pinRow.onclick = () => { ShelfUI.mode = 'pinned'; ShelfUI.root = ''; ShelfUI.subDir = ''; ShelfUI.folderId = ''; renderShelf(); };
   body.appendChild(pinRow);
 
-  // ---- Section A: PC Folders ----
+  // ---- Section A: PC Folders (drop = move physical files!) ----
   const pcSec = document.createElement('div');
   pcSec.className = 'tree-sec';
-  pcSec.innerHTML = `<span>登録フォルダ</span><button class="tree-sec-add" title="PCフォルダを追加">＋</button>`;
+  pcSec.innerHTML = `<span>登録フォルダ（D&Dで実移動）</span><button class="tree-sec-add" title="PCフォルダを追加">＋</button>`;
   pcSec.querySelector('button').onclick = addShelfFolderDialog;
   body.appendChild(pcSec);
+
+  const wirePcDrop = (rowEl, destDir, destLabel) => {
+    if (!IS_TAURI) return;
+    rowEl.addEventListener('dragover', (e) => {
+      if (e.dataTransfer.types.includes('text/movieview-keys') || e.dataTransfer.types.includes('text/movieview-key')) {
+        e.preventDefault();
+        rowEl.classList.add('drop-over');
+      }
+    });
+    rowEl.addEventListener('dragleave', () => rowEl.classList.remove('drop-over'));
+    rowEl.addEventListener('drop', (e) => {
+      rowEl.classList.remove('drop-over');
+      e.preventDefault();
+      e.stopPropagation();
+      let keys = [];
+      const rawList = e.dataTransfer.getData('text/movieview-keys');
+      if (rawList) { try { keys = JSON.parse(rawList); } catch (_) {} }
+      if (!Array.isArray(keys) || !keys.length) {
+        const single = e.dataTransfer.getData('text/movieview-key');
+        if (single) keys = [single];
+      }
+      const targets = keys.map((k) => all.find((x) => x.key === k) || Store.items[k]).filter((x) => x && x.path);
+      if (targets.length) moveItemsToDir(targets, destDir, destLabel);
+    });
+  };
 
   if (!Store.prefs.roots.length) {
     const hint = document.createElement('div');
@@ -527,6 +744,7 @@ function renderShelfTree() {
         if (ShelfUI.mode === 'root' && ShelfUI.root === root) { ShelfUI.mode = 'all'; ShelfUI.root = ''; ShelfUI.subDir = ''; }
         renderShelf();
       };
+      wirePcDrop(row, root, baseName(root) || root);
       body.appendChild(row);
 
       const dirs = Array.from(new Set(inRoot.map((x) => x.dir).filter(Boolean)))
@@ -539,6 +757,7 @@ function renderShelfTree() {
         sub.style.paddingLeft = `${10 + depth * 12}px`;
         sub.innerHTML = `<span>📂</span><span class="tree-row-name">${esc(d.split('/').pop())}</span><span class="tree-row-cnt">${cnt}</span>`;
         sub.onclick = () => { ShelfUI.mode = 'root'; ShelfUI.root = root; ShelfUI.subDir = d; ShelfUI.folderId = ''; renderShelf(); };
+        wirePcDrop(sub, joinDirPath(root, d), `${baseName(root)}/${d}`);
         body.appendChild(sub);
       }
     }
