@@ -24,6 +24,10 @@ jobs:
         shell: pwsh
         run: cargo install tauri-cli --version "^2" --locked
 
+      - name: Generate app icons from source
+        shell: pwsh
+        run: cargo tauri icon src-tauri/icon-source.png
+
       - name: Build NSIS installer
         shell: pwsh
         run: cargo tauri build --bundles nsis
