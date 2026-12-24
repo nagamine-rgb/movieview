@@ -444,7 +444,7 @@ async function scanAllRoots() {
   Library.scanning = false;
 }
 
-/* ---------- Thumbnail & Cover Art Queue ---------- */
+/* ---------- Thumbnail & Cover Art Queue (Fast Disk Cache + Background Prewarm) ---------- */
 const ThumbMem = new Map(); // key -> dataUrl | ''
 const ThumbPending = new Set();
 const ThumbQueue = [];
@@ -466,8 +466,27 @@ function requestThumb(item, imgEl, wrapEl) {
   }
   if (ThumbPending.has(item.key)) return;
   ThumbPending.add(item.key);
-  ThumbQueue.push({ item, imgEl, wrapEl });
-  pumpThumbQueue();
+
+  // Fast path: read disk cache immediately in parallel without waiting on video frame extraction
+  if (IS_TAURI) {
+    const tk = hashKey('t', item.key);
+    tauriInvoke('thumb_get', { key: tk }).then((b64) => {
+      if (b64) {
+        const url = `data:image/jpeg;base64,${b64}`;
+        ThumbMem.set(item.key, url);
+        applyThumbToDom(item.key, url, imgEl, wrapEl);
+      } else {
+        ThumbQueue.push({ item, imgEl, wrapEl });
+        pumpThumbQueue();
+      }
+    }).catch(() => {
+      ThumbQueue.push({ item, imgEl, wrapEl });
+      pumpThumbQueue();
+    });
+  } else {
+    ThumbQueue.push({ item, imgEl, wrapEl });
+    pumpThumbQueue();
+  }
 }
 
 function pumpThumbQueue() {
@@ -483,20 +502,7 @@ function pumpThumbQueue() {
 
 async function extractThumbJob({ item, imgEl, wrapEl }) {
   const tk = hashKey('t', item.key);
-  // 1. Check disk cache
-  if (IS_TAURI) {
-    try {
-      const b64 = await tauriInvoke('thumb_get', { key: tk });
-      if (b64) {
-        const url = `data:image/jpeg;base64,${b64}`;
-        ThumbMem.set(item.key, url);
-        applyThumbToDom(item.key, url, imgEl, wrapEl);
-        return;
-      }
-    } catch (_) {}
-  }
-
-  // 2. Audio: extract embedded APIC / covr or folder cover.jpg
+  // 1. Audio: extract embedded APIC / covr or folder cover.jpg
   if (item.kind === 'audio') {
     if (IS_TAURI && item.path) {
       try {
@@ -512,7 +518,7 @@ async function extractThumbJob({ item, imgEl, wrapEl }) {
     return;
   }
 
-  // 3. Video: capture 16:9 frame via offscreen <video>
+  // 2. Video: capture 16:9 frame via offscreen <video>
   if (!item.path) {
     ThumbMem.set(item.key, '');
     return;
@@ -534,6 +540,115 @@ async function extractThumbJob({ item, imgEl, wrapEl }) {
     }
   } catch (_) {}
   ThumbMem.set(item.key, '');
+}
+
+let prewarmToken = 0;
+async function prewarmThumbs() {
+  if (!IS_TAURI || !Library.entries.length) return;
+  const tok = ++prewarmToken;
+  const list = Library.entries.slice();
+  for (const item of list) {
+    if (tok !== prewarmToken) return;
+    if (ThumbMem.has(item.key) || ThumbPending.has(item.key)) continue;
+    // Yield if user is actively loading visible thumbs
+    while (thumbRunning > 0 || ThumbQueue.length > 0) {
+      if (tok !== prewarmToken) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const tk = hashKey('t', item.key);
+    try {
+      const b64 = await tauriInvoke('thumb_get', { key: tk });
+      if (b64) {
+        ThumbMem.set(item.key, `data:image/jpeg;base64,${b64}`);
+        continue;
+      }
+    } catch (_) {}
+    if (item.kind === 'video' && item.path) {
+      ThumbPending.add(item.key);
+      try {
+        const { dataUrl, duration } = await captureVideoFrame(mediaUrl(item.path));
+        if (duration && Store.items[item.key] && !Store.items[item.key].duration) {
+          Store.items[item.key].duration = duration;
+          saveItem(Store.items[item.key]);
+        }
+        if (dataUrl && dataUrl.startsWith('data:image/jpeg;base64,')) {
+          ThumbMem.set(item.key, dataUrl);
+          const b64 = dataUrl.slice('data:image/jpeg;base64,'.length);
+          await tauriInvoke('thumb_put', { key: tk, b64 }).catch(() => {});
+        } else {
+          ThumbMem.set(item.key, '');
+        }
+      } catch (_) {
+        ThumbMem.set(item.key, '');
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  }
+}
+
+/* ---------- Version & GitHub Release Update Checker ---------- */
+const AppMeta = {
+  version: '0.3.5',
+  repo: 'nagamine-rgb/movieview',
+  latest: null, // { version, url, exeUrl }
+  checking: false,
+};
+
+function cmpVer(a, b) {
+  const pa = String(a || '').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+async function checkAppUpdate(silent = false) {
+  if (AppMeta.checking) return AppMeta.latest;
+  AppMeta.checking = true;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${AppMeta.repo}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const tag = String(data.tag_name || '').replace(/^v/, '');
+    const exe = (data.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.exe'));
+    const info = {
+      version: tag,
+      url: data.html_url || `https://github.com/${AppMeta.repo}/releases`,
+      exeUrl: exe ? exe.browser_download_url : '',
+      hasUpdate: !!tag && cmpVer(tag, AppMeta.version) > 0,
+    };
+    AppMeta.latest = info;
+    if ($('btnSettings')) $('btnSettings').classList.toggle('upd-dot', info.hasUpdate);
+    if (!silent) {
+      toast(info.hasUpdate ? `新バージョン v${info.version} があります` : `最新バージョン (v${AppMeta.version}) です`);
+    }
+    return info;
+  } catch (e) {
+    if (!silent) toast('更新の確認に失敗しました');
+    return null;
+  } finally {
+    AppMeta.checking = false;
+  }
+}
+
+async function runAppUpdate() {
+  const info = AppMeta.latest;
+  if (!info || !info.hasUpdate) return;
+  if (IS_TAURI && info.exeUrl) {
+    toast(`v${info.version} をダウンロード中…`, 5000);
+    try {
+      await tauriInvoke('download_and_run_installer', { url: info.exeUrl });
+      toast('インストーラーを起動しました');
+      return;
+    } catch (e) {
+      toast('自動ダウンロードに失敗したため、ブラウザで開きます');
+    }
+  }
+  if (IS_TAURI) tauriInvoke('open_url', { url: info.url }).catch(() => {});
+  else window.open(info.url, '_blank');
 }
 
 function applyThumbToDom(key, url, imgEl, wrapEl) {
@@ -905,11 +1020,16 @@ async function bootApp() {
   if (window.initViews) window.initViews();
   if (window.initPlayer) window.initPlayer();
 
-  // Initial scan of configured roots
+  // Initial scan of configured roots + background thumb prewarm
+  if (IS_TAURI) {
+    tauriInvoke('app_version').then((v) => { if (v) AppMeta.version = v; }).catch(() => {});
+    setTimeout(() => checkAppUpdate(true), 2500);
+  }
   if (IS_TAURI && Store.prefs.roots.length) {
     scanAllRoots().then(() => {
       if (AppState.view === 'home' && window.renderHome) window.renderHome();
       if (AppState.view === 'shelf' && window.renderShelf) window.renderShelf();
+      setTimeout(prewarmThumbs, 1200);
     });
   }
 

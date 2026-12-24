@@ -1083,7 +1083,23 @@ function openSettingsModal() {
     </button>
   `).join('');
 
+  const upd = AppMeta.latest;
+  const updDesc = upd
+    ? (upd.hasUpdate ? `新しいバージョン v${upd.version} が公開されています` : `最新バージョンです`)
+    : 'GitHub Releases から最新バージョンを確認します';
+
   openModal('設定', `
+    <div class="set-row" style="padding-bottom:10px;border-bottom:1px solid var(--line)">
+      <div class="set-row-l">
+        <b>MovieView v${esc(AppMeta.version)}</b>
+        <span id="setUpdDesc">${esc(updDesc)}</span>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn sm" id="setCheckUpd">🔄 更新を確認</button>
+        <button class="btn sm pri" id="setRunUpd" style="display:${upd && upd.hasUpdate ? 'inline-flex' : 'none'}">⬇ v${esc(upd ? upd.version : '')} に更新</button>
+      </div>
+    </div>
+
     <div class="det-sec">
       <div class="det-sec-lbl">UI テーマ</div>
       <div class="theme-grid" id="setThemes">${themeBtns}</div>
@@ -1124,6 +1140,24 @@ function openSettingsModal() {
       </div>
     </div>
   `, [{ label: '閉じる', cls: 'pri' }]);
+
+  $('setCheckUpd').onclick = async () => {
+    const btn = $('setCheckUpd');
+    btn.disabled = true;
+    btn.textContent = '確認中…';
+    const info = await checkAppUpdate(false);
+    btn.disabled = false;
+    btn.textContent = '🔄 更新を確認';
+    if (info && $('setUpdDesc')) {
+      $('setUpdDesc').textContent = info.hasUpdate ? `新しいバージョン v${info.version} が公開されています` : '最新バージョンです';
+      const runBtn = $('setRunUpd');
+      if (runBtn) {
+        runBtn.style.display = info.hasUpdate ? 'inline-flex' : 'none';
+        runBtn.textContent = `⬇ v${info.version} に更新`;
+      }
+    }
+  };
+  $('setRunUpd').onclick = () => runAppUpdate();
 
   $('setThemes').querySelectorAll('.theme-opt').forEach((b) => {
     b.onclick = () => {
