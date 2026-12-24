@@ -589,7 +589,7 @@ async function prewarmThumbs() {
 
 /* ---------- Version & GitHub Release Update Checker ---------- */
 const AppMeta = {
-  version: '0.4.0',
+  version: '0.4.1',
   repo: 'nagamine-rgb/movieview',
   latest: null, // { version, url, exeUrl }
   checking: false,

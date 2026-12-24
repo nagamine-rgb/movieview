@@ -365,6 +365,7 @@ function buildMediaCard(item, { selected = false, onSelect, onPlay, draggable = 
       const keys = ShelfUI.selectedKeys.has(it.key) && ShelfUI.selectedKeys.size > 1
         ? Array.from(ShelfUI.selectedKeys)
         : [it.key];
+      window.__mvDragKeys = keys;
       const all = getAllLibraryItems();
       for (const k of keys) {
         const found = Store.items[k] || all.find((x) => x.key === k);
@@ -376,7 +377,7 @@ function buildMediaCard(item, { selected = false, onSelect, onPlay, draggable = 
       setEagleDragGhost(e, ThumbMem.get(it.key) || '', stripExt(it.name), keys.length);
     });
     card.addEventListener('dragend', () => {
-      setTimeout(() => { window.__mvInternalDrag = false; }, 30);
+      setTimeout(() => { window.__mvInternalDrag = false; window.__mvDragKeys = null; }, 30);
     });
   }
   return card;
@@ -1078,7 +1079,7 @@ function renderShelf() {
       </div>`;
   } else {
     const ordered = [];
-    const appendCard = (it) => {
+    const appendCard = (it, parentGrid = grid) => {
       const idx = ordered.length;
       ordered.push(it);
       const card = buildMediaCard(it, {
@@ -1110,7 +1111,7 @@ function renderShelf() {
           if (window.playItemWithQueue) window.playItemWithQueue(it, { label, items: ordered, index: idx });
         },
       });
-      grid.appendChild(card);
+      parentGrid.appendChild(card);
     };
 
     const useGroups = ShelfUI.sort === 'name' && ShelfUI.mode === 'root';
@@ -1124,9 +1125,6 @@ function renderShelf() {
       for (const it of items) {
         let g = it.dir || '';
         if (base && g) g = g === base ? '' : g.slice(base.length + 1);
-        if (ShelfUI.mode === 'all' && Store.prefs.roots.length > 1 && it.root) {
-          g = baseName(it.root) + (g ? '/' + g : '');
-        }
         if (!groups.has(g)) groups.set(g, []);
         groups.get(g).push(it);
       }
@@ -1147,18 +1145,23 @@ function renderShelf() {
         };
         grid.appendChild(bar);
       }
+      const normDir = (p) => String(p || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
       for (const g of gKeys) {
         const arr = groups.get(g);
         const hasHdr = groups.size > 1 || !!g;
         const gk = `${scopeKey}\u0001${g}`;
         const isCol = hasHdr && !!grpCol[gk];
+        const fullSub = base ? (g ? `${base}/${g}` : base) : g;
+        const destDir = joinDirPath(ShelfUI.root, fullSub);
+        const destLabel = fullSub ? `${baseName(ShelfUI.root)}/${fullSub}` : (baseName(ShelfUI.root) || ShelfUI.root);
+
+        const box = document.createElement('div');
+        box.className = 'sgroup-box';
+
         if (hasHdr) {
-          const fullSub = base ? (g ? `${base}/${g}` : base) : g;
-          const destDir = joinDirPath(ShelfUI.root, fullSub);
-          const destLabel = fullSub ? `${baseName(ShelfUI.root)}/${fullSub}` : (baseName(ShelfUI.root) || ShelfUI.root);
           const hdr = document.createElement('div');
           hdr.className = 'sgroup' + (isCol ? ' col' : '');
-          hdr.title = (isCol ? 'クリックして開く' : 'クリックして閉じる') + (IS_TAURI ? ' ／ ファイルをドロップして移動' : '');
+          hdr.title = (isCol ? 'クリックして開く' : 'クリックして閉じる') + (IS_TAURI ? ' ／ エリア内にファイルをドロップして移動' : '');
           hdr.innerHTML = `<span class="sg-car">${isCol ? '▸' : '▾'}</span><span>📂</span><span>${esc(g || '（このフォルダの直下）')}</span><span class="sg-cnt">${arr.length}件</span>`;
           hdr.onclick = () => {
             if (grpCol[gk]) delete grpCol[gk];
@@ -1166,38 +1169,53 @@ function renderShelf() {
             savePref('groupCollapsed', { ...grpCol });
             renderShelf();
           };
-          if (IS_TAURI) {
-            hdr.addEventListener('dragover', (e) => {
-              if (e.dataTransfer.types.includes('text/movieview-keys') || e.dataTransfer.types.includes('text/movieview-key')) {
-                e.preventDefault();
-                hdr.classList.add('drop-over');
-              }
-            });
-            hdr.addEventListener('dragleave', () => hdr.classList.remove('drop-over'));
-            hdr.addEventListener('drop', (e) => {
-              hdr.classList.remove('drop-over');
-              e.preventDefault();
-              e.stopPropagation();
-              let keys = [];
-              const rawList = e.dataTransfer.getData('text/movieview-keys');
-              if (rawList) { try { keys = JSON.parse(rawList); } catch (_) {} }
-              if (!Array.isArray(keys) || !keys.length) {
-                const single = e.dataTransfer.getData('text/movieview-key');
-                if (single) keys = [single];
-              }
-              const allNow = getAllLibraryItems();
-              const targets = keys.map((k) => allNow.find((x) => x.key === k) || Store.items[k]).filter((x) => x && x.path);
-              if (targets.length) moveItemsToDir(targets, destDir, destLabel);
-            });
-          }
-          grid.appendChild(hdr);
+          box.appendChild(hdr);
         }
+
         if (!isCol) {
-          for (const it of arr) appendCard(it);
+          const subGrid = document.createElement('div');
+          subGrid.className = 'media-grid';
+          for (const it of arr) appendCard(it, subGrid);
+          box.appendChild(subGrid);
         }
+
+        if (IS_TAURI) {
+          const canMoveHere = () => {
+            const keys = window.__mvDragKeys;
+            if (!Array.isArray(keys) || !keys.length) return false;
+            const allNow = getAllLibraryItems();
+            return keys.some((k) => {
+              const x = allNow.find((m) => m.key === k) || Store.items[k];
+              return x && x.path && normDir(dirOf(x.path)) !== normDir(destDir);
+            });
+          };
+          box.addEventListener('dragover', (e) => {
+            if (!canMoveHere()) return;
+            e.preventDefault();
+            box.classList.add('drop-over');
+          });
+          box.addEventListener('dragleave', (e) => {
+            if (e.relatedTarget && box.contains(e.relatedTarget)) return;
+            box.classList.remove('drop-over');
+          });
+          box.addEventListener('drop', (e) => {
+            box.classList.remove('drop-over');
+            if (!canMoveHere()) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const keys = window.__mvDragKeys || [];
+            const allNow = getAllLibraryItems();
+            const targets = keys
+              .map((k) => allNow.find((x) => x.key === k) || Store.items[k])
+              .filter((x) => x && x.path && normDir(dirOf(x.path)) !== normDir(destDir));
+            if (targets.length) moveItemsToDir(targets, destDir, destLabel);
+          });
+        }
+
+        grid.appendChild(box);
       }
     } else {
-      for (const it of items) appendCard(it);
+      for (const it of items) appendCard(it, grid);
     }
   }
 
