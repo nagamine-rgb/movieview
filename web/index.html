@@ -176,6 +176,11 @@ input,textarea,select{user-select:text}
 .tree-row:hover{background:var(--surface2);color:var(--fg)}
 .tree-row.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
 .tree-row.drop-over{outline:2px dashed var(--accent);background:var(--accent-soft);color:var(--fg)}
+.tree-car{
+  width:16px;height:18px;flex-shrink:0;display:grid;place-items:center;
+  font-size:11px;color:var(--fg-faint);border-radius:4px;
+}
+.tree-car.has:hover{background:var(--surface3);color:var(--fg)}
 .tree-row-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree-row-cnt{font-size:11px;color:var(--fg-faint);font-family:var(--mono)}
 .tree-row-acts{display:none;gap:2px}

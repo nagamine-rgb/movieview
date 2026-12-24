@@ -167,6 +167,7 @@ const DEFAULT_PREFS = {
   rate: 1,
   vol: 1,
   roots: [], // PC folders added to Shelf
+  collapsed: {}, // tree collapse states
 };
 
 const Store = {

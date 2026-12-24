@@ -719,6 +719,16 @@ function renderShelfTree() {
     });
   };
 
+  const collapsed = (Store.prefs.collapsed && typeof Store.prefs.collapsed === 'object')
+    ? Store.prefs.collapsed
+    : (Store.prefs.collapsed = {});
+  const toggleCol = (ck) => {
+    if (collapsed[ck]) delete collapsed[ck];
+    else collapsed[ck] = true;
+    savePref('collapsed', { ...collapsed });
+    renderShelf();
+  };
+
   if (!Store.prefs.roots.length) {
     const hint = document.createElement('div');
     hint.style.cssText = 'padding:4px 8px 8px;font-size:11px;color:var(--fg-faint);line-height:1.5';
@@ -727,40 +737,59 @@ function renderShelfTree() {
   } else {
     for (const root of Store.prefs.roots) {
       const inRoot = Library.entries.filter((e) => e.root === root);
-      const row = document.createElement('div');
-      row.className = 'tree-row' + (ShelfUI.mode === 'root' && ShelfUI.root === root && !ShelfUI.subDir ? ' active' : '');
-      row.title = root;
-      row.innerHTML = `
-        <span>📁</span>
-        <span class="tree-row-name">${esc(baseName(root) || root)}</span>
-        <span class="tree-row-cnt">${inRoot.length}</span>
-        <span class="tree-row-acts"><button title="一覧から外す">✕</button></span>
-      `;
-      row.onclick = () => { ShelfUI.mode = 'root'; ShelfUI.root = root; ShelfUI.subDir = ''; ShelfUI.folderId = ''; renderShelf(); };
-      row.querySelector('.tree-row-acts button').onclick = (e) => {
-        e.stopPropagation();
-        Store.prefs.roots = Store.prefs.roots.filter((r) => r !== root);
-        savePref('roots', Store.prefs.roots);
-        Library.entries = Library.entries.filter((x) => x.root !== root);
-        if (ShelfUI.mode === 'root' && ShelfUI.root === root) { ShelfUI.mode = 'all'; ShelfUI.root = ''; ShelfUI.subDir = ''; }
-        renderShelf();
-      };
-      wirePcDrop(row, root, baseName(root) || root);
-      body.appendChild(row);
-
-      const dirs = Array.from(new Set(inRoot.map((x) => x.dir).filter(Boolean)))
-        .sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
-      for (const d of dirs) {
-        const depth = d.split('/').length;
-        const cnt = inRoot.filter((x) => x.dir === d || x.dir.startsWith(d + '/')).length;
-        const sub = document.createElement('div');
-        sub.className = 'tree-row' + (ShelfUI.mode === 'root' && ShelfUI.root === root && ShelfUI.subDir === d ? ' active' : '');
-        sub.style.paddingLeft = `${10 + depth * 12}px`;
-        sub.innerHTML = `<span>📂</span><span class="tree-row-name">${esc(d.split('/').pop())}</span><span class="tree-row-cnt">${cnt}</span>`;
-        sub.onclick = () => { ShelfUI.mode = 'root'; ShelfUI.root = root; ShelfUI.subDir = d; ShelfUI.folderId = ''; renderShelf(); };
-        wirePcDrop(sub, joinDirPath(root, d), `${baseName(root)}/${d}`);
-        body.appendChild(sub);
+      // Build hierarchical subfolder tree
+      const rootNode = { name: baseName(root) || root, dir: '', count: inRoot.length, kids: new Map() };
+      for (const e of inRoot) {
+        if (!e.dir) continue;
+        let cur = rootNode;
+        let acc = '';
+        for (const part of e.dir.split('/')) {
+          acc = acc ? `${acc}/${part}` : part;
+          if (!cur.kids.has(part)) cur.kids.set(part, { name: part, dir: acc, count: 0, kids: new Map() });
+          cur = cur.kids.get(part);
+          cur.count++;
+        }
       }
+
+      const walkPc = (node, depth) => {
+        const ck = `pc:${root}\u0001${node.dir}`;
+        const kids = Array.from(node.kids.values()).sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+        const hasKids = kids.length > 0;
+        const isCol = hasKids && !!collapsed[ck];
+        const isRoot = depth === 0;
+
+        const row = document.createElement('div');
+        row.className = 'tree-row' + (ShelfUI.mode === 'root' && ShelfUI.root === root && ShelfUI.subDir === node.dir ? ' active' : '');
+        row.style.paddingLeft = `${6 + depth * 12}px`;
+        row.title = isRoot ? root : joinDirPath(root, node.dir);
+        row.innerHTML = `
+          <span class="tree-car ${hasKids ? 'has' : ''}">${hasKids ? (isCol ? '▸' : '▾') : ''}</span>
+          <span>${isRoot ? '📁' : '📂'}</span>
+          <span class="tree-row-name">${esc(node.name)}</span>
+          <span class="tree-row-cnt">${node.count}</span>
+          ${isRoot ? '<span class="tree-row-acts"><button title="一覧から外す">✕</button></span>' : ''}
+        `;
+        row.onclick = () => { ShelfUI.mode = 'root'; ShelfUI.root = root; ShelfUI.subDir = node.dir; ShelfUI.folderId = ''; renderShelf(); };
+        if (hasKids) {
+          row.querySelector('.tree-car').onclick = (e) => { e.stopPropagation(); toggleCol(ck); };
+        }
+        if (isRoot) {
+          row.querySelector('.tree-row-acts button').onclick = (e) => {
+            e.stopPropagation();
+            Store.prefs.roots = Store.prefs.roots.filter((r) => r !== root);
+            savePref('roots', Store.prefs.roots);
+            Library.entries = Library.entries.filter((x) => x.root !== root);
+            if (ShelfUI.mode === 'root' && ShelfUI.root === root) { ShelfUI.mode = 'all'; ShelfUI.root = ''; ShelfUI.subDir = ''; }
+            renderShelf();
+          };
+        }
+        wirePcDrop(row, joinDirPath(root, node.dir), isRoot ? (baseName(root) || root) : `${baseName(root)}/${node.dir}`);
+        body.appendChild(row);
+        if (!isCol) {
+          for (const k of kids) walkPc(k, depth + 1);
+        }
+      };
+      walkPc(rootNode, 0);
     }
   }
 
@@ -773,7 +802,7 @@ function renderShelfTree() {
 
   const unfRow = document.createElement('div');
   unfRow.className = 'tree-row' + (ShelfUI.mode === 'unfiled' ? ' active' : '');
-  unfRow.innerHTML = `<span>📥</span><span class="tree-row-name">未分類</span><span class="tree-row-cnt">${unfiledCnt}</span>`;
+  unfRow.innerHTML = `<span class="tree-car"></span><span>📥</span><span class="tree-row-name">未分類</span><span class="tree-row-cnt">${unfiledCnt}</span>`;
   unfRow.onclick = () => { ShelfUI.mode = 'unfiled'; ShelfUI.root = ''; ShelfUI.subDir = ''; ShelfUI.folderId = ''; renderShelf(); };
   body.appendChild(unfRow);
 
@@ -783,101 +812,117 @@ function renderShelfTree() {
     hint.textContent = '★5 / SF / 格闘技など「＋」で作成し、カードをドラッグして分類できます。';
     body.appendChild(hint);
   } else {
-    for (const { folder, depth } of flattenFolders()) {
-      const ids = descendantFolderIds(folder.id);
-      const cnt = all.filter((x) => Array.isArray(x.folders) && x.folders.some((fid) => ids.has(fid))).length;
-      const row = document.createElement('div');
-      row.className = 'tree-row' + (ShelfUI.mode === 'smart' && ShelfUI.folderId === folder.id ? ' active' : '');
-      row.style.paddingLeft = `${8 + depth * 14}px`;
-      row.innerHTML = `
-        <span>🏷️</span>
-        <span class="tree-row-name">${esc(folder.name)}</span>
-        <span class="tree-row-cnt">${cnt}</span>
-        <span class="tree-row-acts">
-          <button data-act="sub" title="サブフォルダを作成">＋</button>
-          <button data-act="ren" title="名前変更">✎</button>
-          <button data-act="del" title="削除">✕</button>
-        </span>
-      `;
-      row.onclick = () => { ShelfUI.mode = 'smart'; ShelfUI.folderId = folder.id; ShelfUI.root = ''; ShelfUI.subDir = ''; renderShelf(); };
+    const walkSf = (parentId, depth) => {
+      const kids = Store.folders
+        .filter((f) => (f.parentId || null) === parentId)
+        .sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+      for (const folder of kids) {
+        const subKids = Store.folders.filter((f) => (f.parentId || null) === folder.id);
+        const hasKids = subKids.length > 0;
+        const ck = `sf:${folder.id}`;
+        const isCol = hasKids && !!collapsed[ck];
 
-      // Drag & drop cards (single or multi-select) onto smart folder
-      row.addEventListener('dragover', (e) => {
-        if (e.dataTransfer.types.includes('text/movieview-keys') || e.dataTransfer.types.includes('text/movieview-key')) {
-          e.preventDefault();
-          row.classList.add('drop-over');
+        const ids = descendantFolderIds(folder.id);
+        const cnt = all.filter((x) => Array.isArray(x.folders) && x.folders.some((fid) => ids.has(fid))).length;
+        const row = document.createElement('div');
+        row.className = 'tree-row' + (ShelfUI.mode === 'smart' && ShelfUI.folderId === folder.id ? ' active' : '');
+        row.style.paddingLeft = `${6 + depth * 12}px`;
+        row.innerHTML = `
+          <span class="tree-car ${hasKids ? 'has' : ''}">${hasKids ? (isCol ? '▸' : '▾') : ''}</span>
+          <span>🏷️</span>
+          <span class="tree-row-name">${esc(folder.name)}</span>
+          <span class="tree-row-cnt">${cnt}</span>
+          <span class="tree-row-acts">
+            <button data-act="sub" title="サブフォルダを作成">＋</button>
+            <button data-act="ren" title="名前変更">✎</button>
+            <button data-act="del" title="削除">✕</button>
+          </span>
+        `;
+        row.onclick = () => { ShelfUI.mode = 'smart'; ShelfUI.folderId = folder.id; ShelfUI.root = ''; ShelfUI.subDir = ''; renderShelf(); };
+        if (hasKids) {
+          row.querySelector('.tree-car').onclick = (e) => { e.stopPropagation(); toggleCol(ck); };
         }
-      });
-      row.addEventListener('dragleave', () => row.classList.remove('drop-over'));
-      row.addEventListener('drop', (e) => {
-        row.classList.remove('drop-over');
-        let keys = [];
-        const rawList = e.dataTransfer.getData('text/movieview-keys');
-        if (rawList) {
-          try { keys = JSON.parse(rawList); } catch (_) {}
-        }
-        if (!Array.isArray(keys) || !keys.length) {
-          const single = e.dataTransfer.getData('text/movieview-key');
-          if (single) keys = [single];
-        }
-        let added = 0;
-        for (const key of keys) {
-          const target = Store.items[key] || all.find((x) => x.key === key);
-          if (target) {
-            setItemFolder(target, folder.id, true);
-            added++;
+
+        // Drag & drop cards (single or multi-select) onto smart folder
+        row.addEventListener('dragover', (e) => {
+          if (e.dataTransfer.types.includes('text/movieview-keys') || e.dataTransfer.types.includes('text/movieview-key')) {
+            e.preventDefault();
+            row.classList.add('drop-over');
           }
-        }
-        if (added > 0) {
-          toast(added > 1 ? `「${folder.name}」に ${added} 件を追加しました` : `「${folder.name}」に追加しました`);
-          renderShelf();
-        }
-      });
-
-      row.querySelectorAll('.tree-row-acts button').forEach((btn) => {
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          const act = btn.dataset.act;
-          if (act === 'sub') {
-            promptNewFolder(folder.id, () => renderShelf());
-          } else if (act === 'ren') {
-            openModal('フォルダ名を変更', `
-              <input class="inp" id="renFolderInp" value="${esc(folder.name)}" style="width:100%">
-            `, [
-              { label: 'キャンセル', cls: 'ghost' },
-              {
-                label: '変更',
-                cls: 'pri',
-                onClick: () => {
-                  renameSmartFolder(folder.id, $('renFolderInp').value);
-                  renderShelf();
-                },
-              },
-            ]);
-          } else if (act === 'del') {
-            openModal('スマートフォルダを削除', `
-              <div>「${esc(folder.name)}」を削除しますか？<br><span style="color:var(--fg-dim);font-size:12px">※ 動画・音声ファイル自体は削除されません。</span></div>
-            `, [
-              { label: 'キャンセル', cls: 'ghost' },
-              {
-                label: '削除',
-                cls: 'danger',
-                onClick: () => {
-                  deleteSmartFolder(folder.id);
-                  if (ShelfUI.mode === 'smart' && ShelfUI.folderId === folder.id) {
-                    ShelfUI.mode = 'all';
-                    ShelfUI.folderId = '';
-                  }
-                  renderShelf();
-                },
-              },
-            ]);
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('drop-over'));
+        row.addEventListener('drop', (e) => {
+          row.classList.remove('drop-over');
+          let keys = [];
+          const rawList = e.dataTransfer.getData('text/movieview-keys');
+          if (rawList) {
+            try { keys = JSON.parse(rawList); } catch (_) {}
           }
-        };
-      });
+          if (!Array.isArray(keys) || !keys.length) {
+            const single = e.dataTransfer.getData('text/movieview-key');
+            if (single) keys = [single];
+          }
+          let added = 0;
+          for (const key of keys) {
+            const target = Store.items[key] || all.find((x) => x.key === key);
+            if (target) {
+              setItemFolder(target, folder.id, true);
+              added++;
+            }
+          }
+          if (added > 0) {
+            toast(added > 1 ? `「${folder.name}」に ${added} 件を追加しました` : `「${folder.name}」に追加しました`);
+            renderShelf();
+          }
+        });
 
-      body.appendChild(row);
-    }
+        row.querySelectorAll('.tree-row-acts button').forEach((btn) => {
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            const act = btn.dataset.act;
+            if (act === 'sub') {
+              promptNewFolder(folder.id, () => renderShelf());
+            } else if (act === 'ren') {
+              openModal('フォルダ名を変更', `
+                <input class="inp" id="renFolderInp" value="${esc(folder.name)}" style="width:100%">
+              `, [
+                { label: 'キャンセル', cls: 'ghost' },
+                {
+                  label: '変更',
+                  cls: 'pri',
+                  onClick: () => {
+                    renameSmartFolder(folder.id, $('renFolderInp').value);
+                    renderShelf();
+                  },
+                },
+              ]);
+            } else if (act === 'del') {
+              openModal('スマートフォルダを削除', `
+                <div>「${esc(folder.name)}」を削除しますか？<br><span style="color:var(--fg-dim);font-size:12px">※ 動画・音声ファイル自体は削除されません。</span></div>
+              `, [
+                { label: 'キャンセル', cls: 'ghost' },
+                {
+                  label: '削除',
+                  cls: 'danger',
+                  onClick: () => {
+                    deleteSmartFolder(folder.id);
+                    if (ShelfUI.mode === 'smart' && ShelfUI.folderId === folder.id) {
+                      ShelfUI.mode = 'all';
+                      ShelfUI.folderId = '';
+                    }
+                    renderShelf();
+                  },
+                },
+              ]);
+            }
+          };
+        });
+
+        body.appendChild(row);
+        if (!isCol) walkSf(folder.id, depth + 1);
+      }
+    };
+    walkSf(null, 0);
   }
 }
 
