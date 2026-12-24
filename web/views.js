@@ -42,7 +42,110 @@ function setEagleDragGhost(e, thumbUrl, label, count) {
   setTimeout(() => ghost.remove(), 0);
 }
 
+/* ---------- YouTube-style Hover Digest Preview (2s play -> jump -> 2s play...) ---------- */
+const HoverPrev = {
+  delayTimer: null,
+  jumpTimer: null,
+  video: null,
+  badge: null,
+  key: null,
+};
+
+function stopHoverPreview() {
+  clearTimeout(HoverPrev.delayTimer);
+  clearInterval(HoverPrev.jumpTimer);
+  HoverPrev.delayTimer = null;
+  HoverPrev.jumpTimer = null;
+  if (HoverPrev.video) {
+    try {
+      HoverPrev.video.pause();
+      HoverPrev.video.removeAttribute('src');
+      HoverPrev.video.load();
+    } catch (_) {}
+    HoverPrev.video.remove();
+    HoverPrev.video = null;
+  }
+  if (HoverPrev.badge) {
+    HoverPrev.badge.remove();
+    HoverPrev.badge = null;
+  }
+  HoverPrev.key = null;
+}
+window.stopHoverPreview = stopHoverPreview;
+
+function scheduleHoverPreview(item, thumbWrap) {
+  if (Store.prefs.hoverPreview === false) return;
+  if (!item || item.kind !== 'video' || !item.path) return;
+  if (window.__mvInternalDrag) return;
+  stopHoverPreview();
+  HoverPrev.key = item.key;
+  HoverPrev.delayTimer = setTimeout(() => {
+    if (HoverPrev.key !== item.key || !thumbWrap.isConnected || window.__mvInternalDrag) return;
+    startHoverPreview(item, thumbWrap);
+  }, 420);
+}
+
+function startHoverPreview(item, thumbWrap) {
+  const v = document.createElement('video');
+  v.className = 'hover-prev';
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = 'metadata';
+  v.crossOrigin = 'anonymous';
+
+  const badge = document.createElement('span');
+  badge.className = 'hover-prev-badge';
+  badge.textContent = '▶ PREVIEW';
+
+  thumbWrap.appendChild(v);
+  thumbWrap.appendChild(badge);
+  HoverPrev.video = v;
+  HoverPrev.badge = badge;
+
+  let points = [];
+  let idx = 0;
+
+  v.addEventListener('playing', () => {
+    if (HoverPrev.video === v) v.classList.add('ready');
+  });
+  v.addEventListener('timeupdate', () => {
+    if (HoverPrev.video === v && HoverPrev.badge) {
+      HoverPrev.badge.textContent = `▶ ${fmtTime(v.currentTime || 0)}`;
+    }
+  });
+  v.addEventListener('error', () => {
+    if (HoverPrev.video === v) stopHoverPreview();
+  });
+  v.addEventListener('loadedmetadata', () => {
+    if (HoverPrev.video !== v) return;
+    const dur = Number.isFinite(v.duration) ? v.duration : 0;
+    if (dur <= 0) {
+      v.play().catch(() => {});
+      return;
+    }
+    if (dur <= 15) {
+      v.loop = true;
+      v.currentTime = 0;
+      v.play().catch(() => {});
+      return;
+    }
+    points = [0.10, 0.26, 0.42, 0.58, 0.74, 0.88].map((r) => Math.max(0, Math.min(dur - 2, Math.floor(dur * r))));
+    idx = 0;
+    const jumpNext = () => {
+      if (HoverPrev.video !== v) return;
+      try { v.currentTime = points[idx]; } catch (_) {}
+      v.play().catch(() => {});
+      idx = (idx + 1) % points.length;
+    };
+    jumpNext();
+    HoverPrev.jumpTimer = setInterval(jumpNext, 2200);
+  });
+
+  v.src = mediaUrl(item.path);
+}
+
 function releaseMediaIfPlaying(keys) {
+  stopHoverPreview();
   const set = new Set(keys);
   const v = $('videoEl');
   if (typeof Player !== 'undefined' && Player.item && set.has(Player.item.key)) {
@@ -248,10 +351,16 @@ function buildMediaCard(item, { selected = false, onSelect, onPlay, draggable = 
   };
 
   card.onclick = (e) => { if (onSelect) onSelect(it, e); };
-  card.ondblclick = () => { if (onPlay) onPlay(it); };
+  card.ondblclick = () => { stopHoverPreview(); if (onPlay) onPlay(it); };
+
+  if (!isAudio) {
+    wrapEl.addEventListener('mouseenter', () => scheduleHoverPreview(it, wrapEl));
+    wrapEl.addEventListener('mouseleave', () => { if (HoverPrev.key === it.key) stopHoverPreview(); });
+  }
 
   if (draggable) {
     card.addEventListener('dragstart', (e) => {
+      stopHoverPreview();
       window.__mvInternalDrag = true;
       const keys = ShelfUI.selectedKeys.has(it.key) && ShelfUI.selectedKeys.size > 1
         ? Array.from(ShelfUI.selectedKeys)
@@ -1158,6 +1267,17 @@ function openSettingsModal() {
 
     <div class="set-row">
       <div class="set-row-l">
+        <b>ホバープレビュー（ダイジェスト再生）</b>
+        <span>動画サムネイルにマウスを乗せると2秒ごとに場面を飛ばして無音再生します</span>
+      </div>
+      <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+        <input type="checkbox" id="setHoverPrev" ${Store.prefs.hoverPreview !== false ? 'checked' : ''} style="accent-color:var(--accent)">
+        <span>有効</span>
+      </label>
+    </div>
+
+    <div class="set-row">
+      <div class="set-row-l">
         <b>データ管理</b>
         <span>サムネイルキャッシュの削除や視聴履歴のクリア</span>
       </div>
@@ -1203,6 +1323,11 @@ function openSettingsModal() {
   $('setSkipSec').onchange = (e) => {
     savePref('skipSec', Number(e.target.value) || 5);
     if (window.syncSkipLabels) window.syncSkipLabels();
+  };
+
+  $('setHoverPrev').onchange = (e) => {
+    savePref('hoverPreview', !!e.target.checked);
+    if (!e.target.checked) stopHoverPreview();
   };
 
   $('setClearThumbs').onclick = async () => {

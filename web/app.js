@@ -169,6 +169,7 @@ const DEFAULT_PREFS = {
   roots: [], // PC folders added to Shelf
   collapsed: {}, // tree collapse states
   groupCollapsed: {}, // main grid subfolder group collapse states
+  hoverPreview: true, // YouTube-style hover digest preview
 };
 
 const Store = {
@@ -588,7 +589,7 @@ async function prewarmThumbs() {
 
 /* ---------- Version & GitHub Release Update Checker ---------- */
 const AppMeta = {
-  version: '0.3.7',
+  version: '0.4.0',
   repo: 'nagamine-rgb/movieview',
   latest: null, // { version, url, exeUrl }
   checking: false,
@@ -789,6 +790,7 @@ const AppState = {
 
 function switchView(name) {
   if (!['home', 'shelf', 'player'].includes(name)) return;
+  if (window.stopHoverPreview) window.stopHoverPreview();
   if (AppState.view === 'player' && name !== 'player') {
     const v = $('videoEl');
     if (v && !v.paused) {
