@@ -1044,9 +1044,12 @@ function renderShelf() {
         const gk = `${scopeKey}\u0001${g}`;
         const isCol = hasHdr && !!grpCol[gk];
         if (hasHdr) {
+          const fullSub = base ? (g ? `${base}/${g}` : base) : g;
+          const destDir = joinDirPath(ShelfUI.root, fullSub);
+          const destLabel = fullSub ? `${baseName(ShelfUI.root)}/${fullSub}` : (baseName(ShelfUI.root) || ShelfUI.root);
           const hdr = document.createElement('div');
           hdr.className = 'sgroup' + (isCol ? ' col' : '');
-          hdr.title = isCol ? 'クリックして開く' : 'クリックして閉じる';
+          hdr.title = (isCol ? 'クリックして開く' : 'クリックして閉じる') + (IS_TAURI ? ' ／ ファイルをドロップして移動' : '');
           hdr.innerHTML = `<span class="sg-car">${isCol ? '▸' : '▾'}</span><span>📂</span><span>${esc(g || '（このフォルダの直下）')}</span><span class="sg-cnt">${arr.length}件</span>`;
           hdr.onclick = () => {
             if (grpCol[gk]) delete grpCol[gk];
@@ -1054,6 +1057,30 @@ function renderShelf() {
             savePref('groupCollapsed', { ...grpCol });
             renderShelf();
           };
+          if (IS_TAURI) {
+            hdr.addEventListener('dragover', (e) => {
+              if (e.dataTransfer.types.includes('text/movieview-keys') || e.dataTransfer.types.includes('text/movieview-key')) {
+                e.preventDefault();
+                hdr.classList.add('drop-over');
+              }
+            });
+            hdr.addEventListener('dragleave', () => hdr.classList.remove('drop-over'));
+            hdr.addEventListener('drop', (e) => {
+              hdr.classList.remove('drop-over');
+              e.preventDefault();
+              e.stopPropagation();
+              let keys = [];
+              const rawList = e.dataTransfer.getData('text/movieview-keys');
+              if (rawList) { try { keys = JSON.parse(rawList); } catch (_) {} }
+              if (!Array.isArray(keys) || !keys.length) {
+                const single = e.dataTransfer.getData('text/movieview-key');
+                if (single) keys = [single];
+              }
+              const allNow = getAllLibraryItems();
+              const targets = keys.map((k) => allNow.find((x) => x.key === k) || Store.items[k]).filter((x) => x && x.path);
+              if (targets.length) moveItemsToDir(targets, destDir, destLabel);
+            });
+          }
           grid.appendChild(hdr);
         }
         if (!isCol) {
