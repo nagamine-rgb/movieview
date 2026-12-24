@@ -968,19 +968,21 @@ function renderShelf() {
         <div style="font-size:12px;color:var(--fg-faint)">「＋ フォルダを追加」または「ファイルを開く」で追加してください</div>
       </div>`;
   } else {
-    for (let idx = 0; idx < items.length; idx++) {
-      const it = items[idx];
+    const ordered = [];
+    const appendCard = (it) => {
+      const idx = ordered.length;
+      ordered.push(it);
       const card = buildMediaCard(it, {
         selected: ShelfUI.selectedKeys.has(it.key),
         draggable: true,
         onSelect: (_item, e) => {
           if (e && e.shiftKey && ShelfUI.anchorKey) {
-            const aIdx = items.findIndex((x) => x.key === ShelfUI.anchorKey);
+            const aIdx = ordered.findIndex((x) => x.key === ShelfUI.anchorKey);
             if (aIdx >= 0) {
               if (!e.ctrlKey && !e.metaKey) ShelfUI.selectedKeys.clear();
               const lo = Math.min(aIdx, idx);
               const hi = Math.max(aIdx, idx);
-              for (let k = lo; k <= hi; k++) ShelfUI.selectedKeys.add(items[k].key);
+              for (let k = lo; k <= hi; k++) ShelfUI.selectedKeys.add(ordered[k].key);
             } else {
               ShelfUI.selectedKeys = new Set([it.key]);
               ShelfUI.anchorKey = it.key;
@@ -996,10 +998,38 @@ function renderShelf() {
           updateShelfSelectionUI();
         },
         onPlay: () => {
-          if (window.playItemWithQueue) window.playItemWithQueue(it, buildQ(it));
+          if (window.playItemWithQueue) window.playItemWithQueue(it, { label, items: ordered, index: idx });
         },
       });
       grid.appendChild(card);
+    };
+
+    const useGroups = ShelfUI.sort === 'name' && (ShelfUI.mode === 'all' || ShelfUI.mode === 'root');
+    if (useGroups) {
+      const base = ShelfUI.mode === 'root' ? ShelfUI.subDir : '';
+      const groups = new Map();
+      for (const it of items) {
+        let g = it.dir || '';
+        if (base && g) g = g === base ? '' : g.slice(base.length + 1);
+        if (ShelfUI.mode === 'all' && Store.prefs.roots.length > 1 && it.root) {
+          g = baseName(it.root) + (g ? '/' + g : '');
+        }
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(it);
+      }
+      const gKeys = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+      for (const g of gKeys) {
+        const arr = groups.get(g);
+        if (groups.size > 1 || g) {
+          const hdr = document.createElement('div');
+          hdr.className = 'sgroup';
+          hdr.innerHTML = `<span>📂</span><span>${esc(g || '（このフォルダの直下）')}</span><span class="sg-cnt">${arr.length}件</span>`;
+          grid.appendChild(hdr);
+        }
+        for (const it of arr) appendCard(it);
+      }
+    } else {
+      for (const it of items) appendCard(it);
     }
   }
 
