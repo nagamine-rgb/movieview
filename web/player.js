@@ -134,7 +134,7 @@ function renderPlayerReviewTab() {
   ta.value = it.review || '';
   tagsEl.innerHTML = '';
   if (!Store.folders.length) {
-    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint)">動画棚の左ツリーでスマートフォルダを作成するとここで分類できます。</div>`;
+    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint)">動画棚の左ツリーで仮想フォルダを作成するとここで分類できます。</div>`;
     return;
   }
   for (const { folder, depth } of flattenFolders()) {

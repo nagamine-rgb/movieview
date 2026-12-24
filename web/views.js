@@ -66,7 +66,7 @@ async function moveItemsToDir(items, destDir, destLabel) {
   openModal('ファイルを別のフォルダへ移動', `
     <div>${targets.length} 件のファイルを「<b>${esc(destLabel || destDir)}</b>」へ移動しますか？</div>
     <ul style="margin:6px 0;padding-left:20px;font-size:12px;color:var(--fg-dim)">${listHtml}</ul>
-    <div style="font-size:11.5px;color:var(--fg-faint)">PC上の実ファイルを移動します。区間メモ・感想・スマートフォルダ・ピン留めはそのまま引き継がれます。</div>
+    <div style="font-size:11.5px;color:var(--fg-faint)">PC上の実ファイルを移動します。区間メモ・感想・仮想フォルダ・ピン留めはそのまま引き継がれます。</div>
   `, [
     { label: 'キャンセル', cls: 'ghost' },
     {
@@ -281,8 +281,8 @@ function renderDetailPane(containerId, item, onRefresh, queueBuilder) {
     el.innerHTML = `
       <div class="empty-state" style="padding:32px 12px">
         <div class="big">🎬</div>
-        <div>作品をクリックすると<br>詳細・感想メモ・スマートフォルダを<br>ここで編集できます</div>
-        <div style="font-size:11.5px;color:var(--fg-faint)">ダブルクリックですぐ再生 ／ ドラッグで左のスマートフォルダへ分類</div>
+        <div>作品をクリックすると<br>詳細・感想メモ・仮想フォルダを<br>ここで編集できます</div>
+        <div style="font-size:11.5px;color:var(--fg-faint)">ダブルクリックですぐ再生 ／ ドラッグで左の仮想フォルダへ分類</div>
       </div>`;
     return;
   }
@@ -320,7 +320,7 @@ function renderDetailPane(containerId, item, onRefresh, queueBuilder) {
     </div>` : ''}
     <div class="det-sec">
       <div class="det-sec-lbl">
-        <span>スマートフォルダ（複数選択可）</span>
+        <span>仮想フォルダ（複数選択可）</span>
         <button class="btn ghost sm" id="${containerId}_addf">＋ 新規</button>
       </div>
       <div class="tag-list" id="${containerId}_tags"></div>
@@ -362,7 +362,7 @@ function renderDetailPane(containerId, item, onRefresh, queueBuilder) {
 
   const tagsEl = $(`${containerId}_tags`);
   if (!Store.folders.length) {
-    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint);padding:4px 2px">まだスマートフォルダがありません。「＋ 新規」から作成できます。</div>`;
+    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint);padding:4px 2px">まだ仮想フォルダがありません。「＋ 新規」から作成できます。</div>`;
   } else {
     const ordered = flattenFolders();
     for (const { folder, depth } of ordered) {
@@ -400,7 +400,7 @@ function renderMultiDetailPane(containerId, items, onRefresh) {
       <button class="btn ghost sm" id="${containerId}_clr">選択解除</button>
     </div>
     <div style="font-size:11.5px;color:var(--fg-dim);line-height:1.5">
-      左のスマートフォルダへドラッグ＆ドロップするか、下のチェックボックスからまとめて分類できます。
+      左の仮想フォルダへドラッグ＆ドロップするか、下のチェックボックスからまとめて分類できます。
     </div>
     <div class="det-acts">
       <button class="btn ${allPinned ? 'on' : ''}" id="${containerId}_pinall" style="flex:1">
@@ -414,7 +414,7 @@ function renderMultiDetailPane(containerId, items, onRefresh) {
     </div>` : ''}
     <div class="det-sec">
       <div class="det-sec-lbl">
-        <span>スマートフォルダ（一括分類）</span>
+        <span>仮想フォルダ（一括分類）</span>
         <button class="btn ghost sm" id="${containerId}_addf">＋ 新規</button>
       </div>
       <div class="tag-list" id="${containerId}_tags"></div>
@@ -447,7 +447,7 @@ function renderMultiDetailPane(containerId, items, onRefresh) {
 
   const tagsEl = $(`${containerId}_tags`);
   if (!Store.folders.length) {
-    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint);padding:4px 2px">まだスマートフォルダがありません。「＋ 新規」から作成できます。</div>`;
+    tagsEl.innerHTML = `<div style="font-size:11.5px;color:var(--fg-faint);padding:4px 2px">まだ仮想フォルダがありません。「＋ 新規」から作成できます。</div>`;
   } else {
     for (const { folder, depth } of flattenFolders()) {
       const inCnt = items.filter((raw) => {
@@ -485,10 +485,10 @@ function flattenFolders(parentId = null, depth = 0) {
 }
 
 function promptNewFolder(parentId, cb) {
-  openModal('スマートフォルダを作成', `
+  openModal('仮想フォルダを作成', `
     <div class="det-sec">
       <label class="det-sec-lbl">フォルダ名</label>
-      <input class="inp" id="newFolderInp" placeholder="例: ★5 / SF / ラブロマンス / 格闘技 / 駄作" autofocus>
+      <input class="inp" id="newFolderInp" placeholder="例: アニメ / 映画 / ドラマ / ★5" autofocus>
     </div>
   `, [
     { label: 'キャンセル', cls: 'ghost' },
@@ -796,7 +796,7 @@ function renderShelfTree() {
   // ---- Section B: Smart Folders ----
   const sfSec = document.createElement('div');
   sfSec.className = 'tree-sec';
-  sfSec.innerHTML = `<span>スマートフォルダ</span><button class="tree-sec-add" title="スマートフォルダを作成">＋</button>`;
+  sfSec.innerHTML = `<span>仮想フォルダ</span><button class="tree-sec-add" title="仮想フォルダを作成">＋</button>`;
   sfSec.querySelector('button').onclick = () => promptNewFolder(null, () => renderShelf());
   body.appendChild(sfSec);
 
@@ -897,7 +897,7 @@ function renderShelfTree() {
                 },
               ]);
             } else if (act === 'del') {
-              openModal('スマートフォルダを削除', `
+              openModal('仮想フォルダを削除', `
                 <div>「${esc(folder.name)}」を削除しますか？<br><span style="color:var(--fg-dim);font-size:12px">※ 動画・音声ファイル自体は削除されません。</span></div>
               `, [
                 { label: 'キャンセル', cls: 'ghost' },
@@ -1004,7 +1004,7 @@ function renderShelf() {
       grid.appendChild(card);
     };
 
-    const useGroups = ShelfUI.sort === 'name' && (ShelfUI.mode === 'all' || ShelfUI.mode === 'root');
+    const useGroups = ShelfUI.sort === 'name' && ShelfUI.mode === 'root';
     if (useGroups) {
       const base = ShelfUI.mode === 'root' ? ShelfUI.subDir : '';
       const grpCol = (Store.prefs.groupCollapsed && typeof Store.prefs.groupCollapsed === 'object')
