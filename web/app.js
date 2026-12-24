@@ -168,6 +168,7 @@ const DEFAULT_PREFS = {
   vol: 1,
   roots: [], // PC folders added to Shelf
   collapsed: {}, // tree collapse states
+  groupCollapsed: {}, // main grid subfolder group collapse states
 };
 
 const Store = {

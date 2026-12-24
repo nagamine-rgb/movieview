@@ -1007,6 +1007,10 @@ function renderShelf() {
     const useGroups = ShelfUI.sort === 'name' && (ShelfUI.mode === 'all' || ShelfUI.mode === 'root');
     if (useGroups) {
       const base = ShelfUI.mode === 'root' ? ShelfUI.subDir : '';
+      const grpCol = (Store.prefs.groupCollapsed && typeof Store.prefs.groupCollapsed === 'object')
+        ? Store.prefs.groupCollapsed
+        : (Store.prefs.groupCollapsed = {});
+      const scopeKey = `${ShelfUI.mode === 'root' ? ShelfUI.root : '__all__'}\u0001${base}`;
       const groups = new Map();
       for (const it of items) {
         let g = it.dir || '';
@@ -1018,15 +1022,43 @@ function renderShelf() {
         groups.get(g).push(it);
       }
       const gKeys = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+      if (gKeys.length > 1) {
+        const bar = document.createElement('div');
+        bar.className = 'sg-bar';
+        bar.innerHTML = `<button class="btn sm" data-sg="close">▸ すべて閉じる</button><button class="btn sm" data-sg="open">▾ すべて開く</button>`;
+        bar.querySelector('[data-sg="close"]').onclick = () => {
+          for (const g of gKeys) grpCol[`${scopeKey}\u0001${g}`] = true;
+          savePref('groupCollapsed', { ...grpCol });
+          renderShelf();
+        };
+        bar.querySelector('[data-sg="open"]').onclick = () => {
+          for (const g of gKeys) delete grpCol[`${scopeKey}\u0001${g}`];
+          savePref('groupCollapsed', { ...grpCol });
+          renderShelf();
+        };
+        grid.appendChild(bar);
+      }
       for (const g of gKeys) {
         const arr = groups.get(g);
-        if (groups.size > 1 || g) {
+        const hasHdr = groups.size > 1 || !!g;
+        const gk = `${scopeKey}\u0001${g}`;
+        const isCol = hasHdr && !!grpCol[gk];
+        if (hasHdr) {
           const hdr = document.createElement('div');
-          hdr.className = 'sgroup';
-          hdr.innerHTML = `<span>📂</span><span>${esc(g || '（このフォルダの直下）')}</span><span class="sg-cnt">${arr.length}件</span>`;
+          hdr.className = 'sgroup' + (isCol ? ' col' : '');
+          hdr.title = isCol ? 'クリックして開く' : 'クリックして閉じる';
+          hdr.innerHTML = `<span class="sg-car">${isCol ? '▸' : '▾'}</span><span>📂</span><span>${esc(g || '（このフォルダの直下）')}</span><span class="sg-cnt">${arr.length}件</span>`;
+          hdr.onclick = () => {
+            if (grpCol[gk]) delete grpCol[gk];
+            else grpCol[gk] = true;
+            savePref('groupCollapsed', { ...grpCol });
+            renderShelf();
+          };
           grid.appendChild(hdr);
         }
-        for (const it of arr) appendCard(it);
+        if (!isCol) {
+          for (const it of arr) appendCard(it);
+        }
       }
     } else {
       for (const it of items) appendCard(it);

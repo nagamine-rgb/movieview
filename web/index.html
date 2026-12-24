@@ -216,14 +216,19 @@ input,textarea,select{user-select:text}
   grid-column:1/-1;margin:14px 0 0;padding:8px 12px;border-radius:8px;
   border-left:4px solid var(--accent);background:var(--surface2);
   font-size:15.5px;font-weight:700;color:var(--fg);letter-spacing:.01em;
-  display:flex;align-items:center;gap:8px;
+  display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;
+  transition:background .12s;
 }
+.sgroup:hover{background:var(--surface3)}
 .sgroup:first-child{margin-top:0}
+.sgroup .sg-car{width:16px;text-align:center;font-size:13px;color:var(--accent);flex-shrink:0}
 .sgroup .sg-cnt{
   font:600 11.5px/1 var(--mono);color:var(--fg-dim);
   padding:3px 7px;border-radius:10px;background:var(--surface);border:1px solid var(--line);
 }
 .sgroup::after{content:"";flex:1;height:1.5px;background:var(--line);opacity:.8}
+.sgroup.col{opacity:.82}
+.sg-bar{grid-column:1/-1;display:flex;justify-content:flex-end;gap:6px;margin-bottom:-4px}
 .empty-state{
   flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
   color:var(--fg-dim);gap:10px;padding:40px 20px;text-align:center;
